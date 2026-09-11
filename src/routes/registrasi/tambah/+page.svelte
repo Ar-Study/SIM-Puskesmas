@@ -229,7 +229,7 @@
           status_pembayaran: '0',
           status_periksa: '0',
           status_keluar: '0',
-          visit_type: 'rawat_jalan',
+          visit_type: form.clinic_id === 'POL-IGD' ? 'igd' : 'rawat_jalan',
           payor_id: form.payor_id || null,
           kd_poli_bpjs: selectedClinic?.kd_poli_bpjs || null,
           kode_antrean: selectedClinic?.kode_antrean || null,

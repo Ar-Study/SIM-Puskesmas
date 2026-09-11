@@ -334,6 +334,10 @@
         <div class="card">
           <h3 class="text-sm font-semibold text-gray-700 mb-2">Info Kunjungan</h3>
           <div class="space-y-2 text-sm">
+            <div class="flex justify-between items-center pb-1 border-b border-gray-100">
+              <span class="text-gray-500">ID Rawat Jalan</span>
+              <span class="font-mono font-bold text-xs bg-slate-100 text-slate-800 px-2 py-0.5 rounded border border-slate-200">{visitId}</span>
+            </div>
             <div class="flex justify-between">
               <span class="text-gray-500">Tanggal</span>
               <span>{formatDate(visit.visit_date)}</span>

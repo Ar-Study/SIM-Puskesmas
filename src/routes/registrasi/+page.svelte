@@ -30,7 +30,7 @@
 
       if (searchQuery.trim()) {
         const q = searchQuery.trim().toLowerCase();
-        query = query.or(`patients.full_name.ilike.%${q}%,patients.no_rm.ilike.%${q}%,patients.nik.ilike.%${q}%`);
+        query = query.or(`visit_id.ilike.%${q}%,patients.full_name.ilike.%${q}%,patients.no_rm.ilike.%${q}%,patients.nik.ilike.%${q}%`);
       }
 
       const { data, error } = await query;
@@ -99,8 +99,8 @@
             type="text"
             bind:value={searchQuery}
             oninput={handleSearch}
-            placeholder="Cari nama, No RM, atau NIK..."
-            class="input-field pl-10"
+            placeholder="Cari ID Rawat Jalan (vst-...), NIK, No RM, atau nama..."
+            class="input-field pl-10 font-mono text-sm"
           />
         </div>
       </div>
@@ -154,9 +154,10 @@
         <table class="w-full">
           <thead>
             <tr>
+              <th class="table-header px-4 py-3 text-left">ID Rawat Jalan</th>
               <th class="table-header px-4 py-3 text-left">No RM</th>
               <th class="table-header px-4 py-3 text-left">Nama Pasien</th>
-              <th class="table-header px-4 py-3 text-left">Poli</th>
+              <th class="table-header px-4 py-3 text-left">Poli / Unit</th>
               <th class="table-header px-4 py-3 text-left">Dokter</th>
               <th class="table-header px-4 py-3 text-left">Tanggal</th>
               <th class="table-header px-4 py-3 text-left">Status Bayar</th>
@@ -166,11 +167,24 @@
           </thead>
           <tbody class="divide-y divide-gray-100">
             {#each visits as visit}
+              {@const isIgd = visit.clinic_id === 'POL-IGD' || visit.visit_type === 'igd'}
               <tr class="hover:bg-gray-50 transition-colors">
+                <td class="table-cell">
+                  <span class="font-mono text-xs font-semibold px-2 py-0.5 rounded bg-slate-100 text-slate-800 border border-slate-200">
+                    {visit.visit_id}
+                  </span>
+                </td>
                 <td class="table-cell font-mono text-xs">{visit.patients?.no_rm || '-'}</td>
                 <td class="table-cell font-medium">{visit.patients?.full_name || '-'}</td>
                 <td class="table-cell">
-                  <span class="badge badge-info">{visit.clinics?.name || '-'}</span>
+                  {#if isIgd}
+                    <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-semibold bg-red-100 text-red-700 border border-red-200">
+                      <span class="w-1.5 h-1.5 bg-red-600 rounded-full animate-pulse"></span>
+                      IGD
+                    </span>
+                  {:else}
+                    <span class="badge badge-info">{visit.clinics?.name || '-'}</span>
+                  {/if}
                 </td>
                 <td class="table-cell">{visit.doctor_name || '-'}</td>
                 <td class="table-cell text-xs">{formatDate(visit.visit_date)}</td>

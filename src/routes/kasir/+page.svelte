@@ -16,6 +16,8 @@
   let filteredInvoices = $derived(
     invoices.filter(inv => {
       const matchSearch = !search ||
+        inv.visit_id?.toLowerCase().includes(search.toLowerCase()) ||
+        inv.invoice_id?.toLowerCase().includes(search.toLowerCase()) ||
         inv.patient_visitations?.patients?.full_name?.toLowerCase().includes(search.toLowerCase()) ||
         inv.patient_visitations?.patients?.no_rm?.toLowerCase().includes(search.toLowerCase());
       const matchStatus = filterStatus === 'all' ||
@@ -90,7 +92,12 @@
         <svg class="absolute left-3 top-1/2 -translate-y-1/2 w-5 h-5 text-gray-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
           <path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-5.197-5.197m0 0A7.5 7.5 0 105.196 5.196a7.5 7.5 0 0010.607 10.607z" />
         </svg>
-        <input type="text" bind:value={search} placeholder="Cari nama atau no RM pasien..." class="input-field pl-10" />
+        <input
+          type="text"
+          bind:value={search}
+          placeholder="Cari ID Rawat Jalan (vst-...), No Invoice, RM, atau nama..."
+          class="input-field pl-10 font-mono text-sm"
+        />
       </div>
       <select bind:value={filterStatus} class="select-field sm:w-48">
         <option value="all">Semua Status</option>
@@ -115,6 +122,7 @@
         <table class="w-full">
           <thead>
               <tr>
+                <th class="table-header px-4 py-3 text-left">ID Rawat Jalan</th>
                 <th class="table-header px-4 py-3 text-left">Invoice</th>
                 <th class="table-header px-4 py-3 text-left">No RM</th>
                 <th class="table-header px-4 py-3 text-left">Pasien</th>
@@ -129,7 +137,12 @@
           <tbody class="divide-y divide-gray-100">
             {#each filteredInvoices as inv}
               <tr class="hover:bg-gray-50">
-                <td class="table-cell font-mono text-xs">{inv.invoice_id}</td>
+                <td class="table-cell">
+                  <span class="font-mono text-xs font-semibold px-2 py-0.5 rounded bg-slate-100 text-slate-800 border border-slate-200">
+                    {inv.visit_id}
+                  </span>
+                </td>
+                <td class="table-cell font-mono text-xs text-gray-600">{inv.invoice_id}</td>
                 <td class="table-cell font-mono text-xs">{inv.patient_visitations?.patients?.no_rm || '-'}</td>
                 <td class="table-cell font-medium">{inv.patient_visitations?.patients?.full_name || '-'}</td>
                 <td class="table-cell">{inv.patient_visitations?.clinics?.name || '-'}</td>

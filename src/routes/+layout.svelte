@@ -30,7 +30,7 @@
       items: [
         { label: 'Antrian Mandiri (APM)', href: '/apm', icon: 'tablet' },
         { label: 'Registrasi Pasien', href: '/registrasi', icon: 'clipboard-plus' },
-        { label: 'Rawat Jalan', href: '/rawat-jalan', icon: 'stethoscope' },
+        { label: 'Rawat Jalan / IGD', href: '/rawat-jalan', icon: 'stethoscope' },
         { label: 'Rekam Medis', href: '/rekam-medis', icon: 'file-text' },
         { label: 'Rawat Inap', href: '/rawat-inap', icon: 'hospital-bed' },
         { label: 'Laboratorium', href: '/laboratorium', icon: 'flask-conical' },

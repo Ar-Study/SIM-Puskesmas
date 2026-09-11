@@ -72,6 +72,14 @@
   let searchingTariff = $state(false);
   let billQuantity = $state(1);
   let invoice = $state(null);
+  let admission = $state(null);
+  let copiedId = $state(false);
+
+  function copyVisitId() {
+    navigator.clipboard?.writeText(visitId);
+    copiedId = true;
+    setTimeout(() => { copiedId = false; }, 2000);
+  }
 
   let totalBiaya = $derived(
     treatmentBills.reduce((sum, b) => sum + (b.amount || 0), 0)
@@ -246,6 +254,21 @@
     }
   }
 
+  async function loadAdmission() {
+    try {
+      const { data } = await supabase
+        .from('inpatient_admissions')
+        .select('*, inpatient_beds(*, inpatient_rooms(*))')
+        .eq('visit_id', visitId)
+        .order('created_at', { ascending: false })
+        .limit(1)
+        .maybeSingle();
+      admission = data;
+    } catch (e) {
+      console.error('Gagal memuat admisi:', e);
+    }
+  }
+
   async function createInvoice() {
     saving = true;
     try {
@@ -298,7 +321,8 @@
       loadLabCatalog(),
       loadPrescriptions(),
       loadTreatmentBills(),
-      loadInvoice()
+      loadInvoice(),
+      loadAdmission()
     ]);
 
     loading = false;
@@ -813,7 +837,24 @@
             </span>
           </div>
           <div>
-            <h1 class="text-xl font-bold text-gray-900">{patient?.full_name || '-'}</h1>
+            <div class="flex items-center gap-2">
+              <h1 class="text-xl font-bold text-gray-900">{patient?.full_name || '-'}</h1>
+              <button
+                type="button"
+                onclick={copyVisitId}
+                class="inline-flex items-center gap-1 px-2 py-0.5 rounded text-xs font-mono font-semibold bg-emerald-50 text-emerald-800 border border-emerald-200 hover:bg-emerald-100 transition-colors"
+                title="Klik untuk salin ID Rawat Jalan"
+              >
+                {visitId}
+                {#if copiedId}
+                  <span class="text-[10px] text-emerald-600 font-sans">Tersalin!</span>
+                {:else}
+                  <svg class="w-3 h-3 text-emerald-600" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M15.666 3.888A2.25 2.25 0 0 0 13.5 2.25h-3c-1.03 0-1.9.693-2.166 1.638m7.332 0c.055.194.084.4.084.612v0a.75.75 0 0 1-.75.75H9a.75.75 0 0 1-.75-.75v0c0-.212.03-.418.084-.612m7.332 0c.646.049 1.288.11 1.927.184 1.1.128 1.907 1.077 1.907 2.185V19.5a2.25 2.25 0 0 1-2.25 2.25H6.75A2.25 2.25 0 0 1 4.5 19.5V6.257c0-1.108.806-2.057 1.907-2.185a48.208 48.208 0 0 1 1.927-.184" />
+                  </svg>
+                {/if}
+              </button>
+            </div>
             <div class="flex flex-wrap items-center gap-x-4 gap-y-1 mt-1 text-sm text-gray-500">
               <span class="flex items-center gap-1">
                 <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
@@ -836,6 +877,28 @@
           </div>
         </div>
         <div class="flex items-center gap-2">
+          {#if admission && admission.status === 'admitted'}
+            <a
+              href={appPath(`/rawat-inap/${admission.admission_id}`)}
+              class="btn-secondary btn-sm bg-purple-50 text-purple-700 border-purple-200 hover:bg-purple-100 flex items-center gap-1.5"
+            >
+              <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M2.25 12l8.954-8.955c.44-.439 1.152-.439 1.591 0L21.75 12M4.5 9.75v10.125c0 .621.504 1.125 1.125 1.125H9.75v-4.875c0-.621.504-1.125 1.125-1.125h2.25c.621 0 1.125.504 1.125 1.125V21h4.125c.621 0 1.125-.504 1.125-1.125V9.75M8.25 21h8.25" />
+              </svg>
+              Dirawat Inap ({admission.inpatient_beds?.inpatient_rooms?.name || 'Bed'} {admission.inpatient_beds?.bed_number || ''})
+            </a>
+          {:else}
+            <a
+              href={appPath(`/rawat-inap/admit?visit_id=${visitId}`)}
+              class="btn-secondary btn-sm bg-indigo-50 text-indigo-700 border-indigo-200 hover:bg-indigo-100 flex items-center gap-1.5"
+              title="Pindah ke rawat inap untuk pasien ini"
+            >
+              <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M12 4.5v15m7.5-7.5h-15" />
+              </svg>
+              Pindah ke Rawat Inap
+            </a>
+          {/if}
           {#if visit.status_periksa === '0'}
             <button class="btn-success btn-sm" onclick={markAsExamined}>
               <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">

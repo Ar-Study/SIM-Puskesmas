@@ -54,7 +54,7 @@
         supabase.from('inpatient_beds').select('*, inpatient_rooms(name)').order('bed_number'),
         supabase
           .from('inpatient_admissions')
-          .select('*, patients(*), inpatient_beds(*, inpatient_rooms(*))')
+          .select('*, patients(*), inpatient_beds(*, inpatient_rooms(*)), patient_visitations(visit_id, clinic_id, clinics(name))')
           .eq('status', 'admitted')
           .order('admission_date', { ascending: false }),
         supabase
@@ -376,8 +376,10 @@
           <table class="w-full">
             <thead>
               <tr>
+                <th class="table-header px-4 py-3 text-left">ID Rawat Jalan</th>
                 <th class="table-header px-4 py-3 text-left">No RM</th>
                 <th class="table-header px-4 py-3 text-left">Nama Pasien</th>
+                <th class="table-header px-4 py-3 text-left">Asal Poli</th>
                 <th class="table-header px-4 py-3 text-left">Kamar / Bed</th>
                 <th class="table-header px-4 py-3 text-left">Jenis</th>
                 <th class="table-header px-4 py-3 text-left">Masuk</th>
@@ -387,8 +389,18 @@
             <tbody class="divide-y divide-gray-100">
               {#each admissions as adm}
                 <tr class="hover:bg-gray-50 transition-colors">
+                  <td class="table-cell">
+                    <span class="font-mono text-xs font-semibold px-2 py-0.5 rounded bg-slate-100 text-slate-800 border border-slate-200">
+                      {adm.visit_id || adm.patient_visitations?.visit_id || '-'}
+                    </span>
+                  </td>
                   <td class="table-cell font-mono text-xs">{adm.patients?.no_rm || '-'}</td>
                   <td class="table-cell font-medium">{adm.patients?.full_name || '-'}</td>
+                  <td class="table-cell">
+                    <span class="badge {adm.patient_visitations?.clinic_id === 'POL-IGD' ? 'bg-red-100 text-red-700' : 'badge-purple'} text-xs">
+                      {adm.patient_visitations?.clinics?.name || (adm.patient_visitations?.clinic_id === 'POL-IGD' ? 'IGD' : '-')}
+                    </span>
+                  </td>
                   <td class="table-cell">
                     <span class="badge badge-info">{adm.inpatient_beds?.inpatient_rooms?.name || '-'} - Bed {adm.inpatient_beds?.bed_number || '-'}</span>
                   </td>
