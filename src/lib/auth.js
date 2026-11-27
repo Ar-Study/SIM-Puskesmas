@@ -142,6 +142,26 @@ export async function seedDefaultPuskesmasClinics(puskesmas_id) {
   if (error) throw error;
 }
 
+export const ROLE_ALLOWED_PATHS = {
+  super_admin: ['/', '/apm', '/registrasi', '/rawat-jalan', '/rekam-medis', '/rawat-inap', '/laboratorium', '/farmasi', '/kasir', '/laporan', '/admin'],
+  admin: ['/', '/apm', '/registrasi', '/rawat-jalan', '/rekam-medis', '/rawat-inap', '/laboratorium', '/farmasi', '/kasir', '/laporan', '/admin'],
+  registrasi: ['/', '/apm', '/registrasi', '/rawat-inap', '/rekam-medis'],
+  dokter: ['/', '/rawat-jalan', '/rekam-medis', '/rawat-inap', '/laporan'],
+  perawat: ['/', '/rawat-jalan', '/rekam-medis', '/rawat-inap'],
+  bidan: ['/', '/rawat-jalan', '/rekam-medis', '/rawat-inap'],
+  apoteker: ['/', '/farmasi', '/laporan'],
+  lab_teknis: ['/', '/laboratorium', '/laporan'],
+  kasir: ['/', '/kasir', '/laporan']
+};
+
+export function canAccessPath(role, path) {
+  if (!role) return path === '/';
+  if (role === 'super_admin' || role === 'admin') return true;
+  const allowed = ROLE_ALLOWED_PATHS[role] || ['/'];
+  if (path === '/') return allowed.includes('/');
+  return allowed.some((p) => p !== '/' && (path === p || path.startsWith(p + '/')));
+}
+
 export function hasPermission(profile, permission) {
   if (!profile) return false;
   if (profile.role === 'super_admin' || profile.role === 'admin') return true;

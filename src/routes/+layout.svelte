@@ -3,7 +3,7 @@
   import { base } from "$app/paths";
   import { page } from "$app/state";
   import { supabase } from "$lib/supabase";
-  import { getCurrentUser, signOut } from "$lib/auth";
+  import { getCurrentUser, signOut, canAccessPath } from "$lib/auth";
   import { ROLES } from "$lib/utils/constants";
   import { onMount } from "svelte";
   import "../app.css";
@@ -117,7 +117,8 @@
           user = null;
           profile = null;
           goto(appPath("/login"));
-        } else if (event === "SIGNED_IN" && session) {
+        } else if ((event === "SIGNED_IN" || event === "TOKEN_REFRESHED") && session) {
+          user = session.user;
           getCurrentUser().then((u) => {
             if (u) {
               user = u;
@@ -147,11 +148,18 @@
         ? "Super Admin (Semua Puskesmas)"
         : "Sistem Informasi Puskesmas"),
   );
-  const canAccessAdmin = $derived(
-    profile?.role === "super_admin" || profile?.role === "admin",
-  );
   const visibleNavSections = $derived(
-    navSections.filter((s) => s.id !== "admin" || canAccessAdmin),
+    navSections
+      .map((section) => ({
+        ...section,
+        items: section.items.filter((item) =>
+          canAccessPath(profile?.role, item.href),
+        ),
+      }))
+      .filter((section) => section.items.length > 0),
+  );
+  const canAccessCurrentRoute = $derived(
+    !profile?.role || isPublicPage || canAccessPath(profile.role, currentPath),
   );
   const userInitials = $derived(
     profile?.full_name
@@ -719,7 +727,19 @@
       </header>
 
       <main class="flex-1 overflow-y-auto p-4 md:p-6">
-        {@render children()}
+        {#if canAccessCurrentRoute}
+          {@render children()}
+        {:else}
+          <div class="card max-w-lg mx-auto mt-12 text-center py-10 space-y-4">
+            <h2 class="text-xl font-bold text-gray-900">Akses Terbatas</h2>
+            <p class="text-sm text-gray-500">
+              Role <span class="font-semibold text-gray-700">{roleLabel}</span> tidak memiliki akses ke halaman ini.
+            </p>
+            <a href={appPath("/")} class="btn-primary inline-block">
+              Kembali ke Dashboard
+            </a>
+          </div>
+        {/if}
       </main>
     </div>
   </div>

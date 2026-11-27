@@ -16,17 +16,16 @@
 
     try {
       await signIn(email, password);
-      goto(`${base}/`);
+      await goto(`${base}/`, { replaceState: true });
     } catch (err) {
       console.error("Login error:", err);
-      if (err.message?.includes("Invalid login")) {
-        error =
-          "Email atau password salah. Pastikan sudah membuat user di Supabase Auth.";
-      } else if (err.message?.includes("fetch")) {
-        error =
-          "Tidak bisa terhubung ke Supabase. Periksa URL dan Key di file .env";
+      const msg = err.message?.toLowerCase() || "";
+      if (msg.includes("invalid login") || msg.includes("invalid credentials")) {
+        error = "Email atau password salah";
+      } else if (msg.includes("fetch")) {
+        error = "Tidak dapat terhubung ke server. Periksa koneksi internet Anda.";
       } else {
-        error = err.message || "Terjadi kesalahan saat login";
+        error = "Email atau password salah";
       }
     } finally {
       loading = false;
