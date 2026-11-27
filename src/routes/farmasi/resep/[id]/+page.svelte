@@ -139,6 +139,12 @@
       <div class="card">
         <h3 class="text-lg font-semibold text-gray-900 mb-4">Informasi Resep</h3>
         <div class="space-y-3">
+          <div class="flex justify-between items-center">
+            <span class="text-sm text-gray-500">ID Rawat Jalan</span>
+            <span class="font-mono text-xs font-semibold px-2 py-0.5 rounded bg-slate-100 text-slate-800 border border-slate-200">
+              {prescription.visit_id || prescription.patient_visitations?.visit_id || '-'}
+            </span>
+          </div>
           <div class="flex justify-between">
             <span class="text-sm text-gray-500">Status</span>
             {#if prescription.status === 'dispensed'}

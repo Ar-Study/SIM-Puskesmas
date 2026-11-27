@@ -22,7 +22,11 @@ const MIGRATIONS = [
   '003_rls_policies.sql',
   '004_poli_bpjs.sql',
   '005_fix_profile_trigger.sql',
-  '006_compat_columns.sql'
+  '006_compat_columns.sql',
+  '007_keperawatan_ranap.sql',
+  '008_multi_tenant_puskesmas.sql',
+  '009_seed_superadmin.sql',
+  '010_public_apm_rpc.sql'
 ];
 
 async function migrate() {

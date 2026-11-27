@@ -6,11 +6,31 @@
   import { formatDate } from '$lib/utils/helpers';
   import { STATUS_PEMBAYARAN, STATUS_PERIKSA } from '$lib/utils/constants';
 
+  function getLocalDateString(date = new Date()) {
+    const y = date.getFullYear();
+    const m = String(date.getMonth() + 1).padStart(2, '0');
+    const d = String(date.getDate()).padStart(2, '0');
+    return `${y}-${m}-${d}`;
+  }
+
   let visits = $state([]);
   let loading = $state(true);
   let searchQuery = $state('');
-  let filterDate = $state(new Date().toISOString().split('T')[0]);
-  let debounceTimer;
+  let filterDate = $state(getLocalDateString());
+
+  let filteredVisits = $derived(
+    visits.filter((v) => {
+      if (!searchQuery.trim()) return true;
+      const q = searchQuery.trim().toLowerCase();
+      return (
+        v.visit_id?.toLowerCase().includes(q) ||
+        v.queue_number?.toLowerCase().includes(q) ||
+        v.patients?.full_name?.toLowerCase().includes(q) ||
+        v.patients?.no_rm?.toLowerCase().includes(q) ||
+        v.patients?.nik?.toLowerCase().includes(q)
+      );
+    })
+  );
 
   function appPath(path) {
     return `${base}${path}`;
@@ -21,16 +41,13 @@
     try {
       let query = supabase
         .from('patient_visitations')
-        .select('*, patients(full_name, no_rm, nik), clinics(name), employees(full_name:doctor_name)')
+        .select('*, patients(full_name, no_rm, nik), clinics(name, kd_poli_bpjs), employees(full_name)')
         .order('created_at', { ascending: false });
 
       if (filterDate) {
-        query = query.gte('visit_date', filterDate + 'T00:00:00').lte('visit_date', filterDate + 'T23:59:59');
-      }
-
-      if (searchQuery.trim()) {
-        const q = searchQuery.trim().toLowerCase();
-        query = query.or(`visit_id.ilike.%${q}%,patients.full_name.ilike.%${q}%,patients.no_rm.ilike.%${q}%,patients.nik.ilike.%${q}%`);
+        const start = new Date(`${filterDate}T00:00:00`).toISOString();
+        const end = new Date(`${filterDate}T23:59:59.999`).toISOString();
+        query = query.gte('visit_date', start).lte('visit_date', end);
       }
 
       const { data, error } = await query;
@@ -44,19 +61,12 @@
     }
   }
 
-  function handleSearch(e) {
-    clearTimeout(debounceTimer);
-    debounceTimer = setTimeout(() => {
-      fetchVisits();
-    }, 300);
-  }
-
   function handleDateChange() {
     fetchVisits();
   }
 
   function resetDate() {
-    filterDate = new Date().toISOString().split('T')[0];
+    filterDate = getLocalDateString();
     fetchVisits();
   }
 
@@ -98,7 +108,6 @@
             id="search"
             type="text"
             bind:value={searchQuery}
-            oninput={handleSearch}
             placeholder="Cari ID Rawat Jalan (vst-...), NIK, No RM, atau nama..."
             class="input-field pl-10 font-mono text-sm"
           />
@@ -132,7 +141,7 @@
     <div class="flex items-center justify-center h-64">
       <div class="w-8 h-8 border-4 border-emerald-200 border-t-emerald-600 rounded-full animate-spin"></div>
     </div>
-  {:else if visits.length === 0}
+  {:else if filteredVisits.length === 0}
     <div class="card">
       <div class="text-center py-12">
         <svg class="w-16 h-16 text-gray-300 mx-auto mb-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.5">
@@ -166,8 +175,8 @@
             </tr>
           </thead>
           <tbody class="divide-y divide-gray-100">
-            {#each visits as visit}
-              {@const isIgd = visit.clinic_id === 'POL-IGD' || visit.visit_type === 'igd'}
+            {#each filteredVisits as visit}
+              {@const isIgd = visit.clinic_id === 'POL-IGD' || visit.clinics?.kd_poli_bpjs === 'IGD' || visit.visit_type === 'igd'}
               <tr class="hover:bg-gray-50 transition-colors">
                 <td class="table-cell">
                   <span class="font-mono text-xs font-semibold px-2 py-0.5 rounded bg-slate-100 text-slate-800 border border-slate-200">
@@ -186,7 +195,7 @@
                     <span class="badge badge-info">{visit.clinics?.name || '-'}</span>
                   {/if}
                 </td>
-                <td class="table-cell">{visit.doctor_name || '-'}</td>
+                <td class="table-cell">{visit.employees?.full_name || '-'}</td>
                 <td class="table-cell text-xs">{formatDate(visit.visit_date)}</td>
                 <td class="table-cell">
                   {#if visit.status_pembayaran === '1'}

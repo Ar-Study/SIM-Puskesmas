@@ -1,5 +1,17 @@
 export const ROLES = {
-  admin: 'Administrator',
+  super_admin: 'Super Admin',
+  admin: 'Admin Puskesmas',
+  registrasi: 'Registrasi',
+  dokter: 'Dokter',
+  perawat: 'Perawat',
+  apoteker: 'Apoteker',
+  lab_teknis: 'Lab Teknis',
+  kasir: 'Kasir',
+  bidan: 'Bidan'
+};
+
+export const PUSKESMAS_ROLES = {
+  admin: 'Admin Puskesmas',
   registrasi: 'Registrasi',
   dokter: 'Dokter',
   perawat: 'Perawat',

@@ -20,7 +20,7 @@ export async function getCurrentUser() {
     try {
       const { data } = await supabase
         .from('profiles')
-        .select('*')
+        .select('*, puskesmas(*)')
         .eq('id', user.id)
         .single();
       profile = data;
@@ -32,7 +32,9 @@ export async function getCurrentUser() {
       const fallback = {
         id: user.id,
         full_name: user.email?.split('@')[0] || 'User',
+        email: user.email,
         role: 'admin',
+        puskesmas_id: 'PKM-DEFAULT',
         employee_id: null,
         is_active: true,
         profilePersisted: false
@@ -41,8 +43,15 @@ export async function getCurrentUser() {
       // Try to persist the profile in the database
       const { data: upserted, error: upsertErr } = await supabase
         .from('profiles')
-        .upsert(fallback, { onConflict: 'id' })
-        .select()
+        .upsert({
+          id: fallback.id,
+          full_name: fallback.full_name,
+          email: fallback.email,
+          role: fallback.role,
+          puskesmas_id: fallback.puskesmas_id,
+          is_active: true
+        }, { onConflict: 'id' })
+        .select('*, puskesmas(*)')
         .single();
 
       if (upsertErr) {
@@ -93,9 +102,49 @@ export async function logAudit(action, tableName, recordId = null, oldData = nul
   }
 }
 
+export function isSuperAdmin(profile) {
+  return profile?.role === 'super_admin';
+}
+
+export function isAdmin(profile) {
+  return profile?.role === 'super_admin' || profile?.role === 'admin';
+}
+
+export async function createTenantUser({ email, password, full_name, role, puskesmas_id = null, phone = null }) {
+  const { data, error } = await supabase.rpc('admin_create_user', {
+    p_email: email,
+    p_password: password,
+    p_full_name: full_name,
+    p_role: role,
+    p_puskesmas_id: puskesmas_id || null,
+    p_phone: phone || null
+  });
+  if (error) throw error;
+  return data;
+}
+
+export async function updateTenantUser({ user_id, full_name, role, puskesmas_id = null, phone = null, is_active = true }) {
+  const { error } = await supabase.rpc('admin_update_user', {
+    p_user_id: user_id,
+    p_full_name: full_name,
+    p_role: role,
+    p_puskesmas_id: puskesmas_id || null,
+    p_phone: phone || null,
+    p_is_active: is_active
+  });
+  if (error) throw error;
+}
+
+export async function seedDefaultPuskesmasClinics(puskesmas_id) {
+  const { error } = await supabase.rpc('seed_default_puskesmas_clinics', {
+    p_puskesmas_id: puskesmas_id
+  });
+  if (error) throw error;
+}
+
 export function hasPermission(profile, permission) {
   if (!profile) return false;
-  if (profile.role === 'admin') return true;
+  if (profile.role === 'super_admin' || profile.role === 'admin') return true;
   const perms = {
     registrasi: ['patients', 'visitations', 'queue_numbers', 'online_registrations'],
     dokter: ['cppt', 'diagnoses', 'prescriptions', 'lab_orders', 'tariffs', 'treatment_bills', 'assessments'],

@@ -45,7 +45,7 @@
   let stats = $derived({
     waiting: visits.filter(v => v.status_periksa === '0').length,
     done: visits.filter(v => v.status_periksa === '1').length,
-    igd: visits.filter(v => v.clinic_id === 'POL-IGD' || v.visit_type === 'igd').length,
+    igd: visits.filter(v => v.clinic_id === 'POL-IGD' || v.clinics?.kd_poli_bpjs === 'IGD' || v.visit_type === 'igd').length,
     ranap: visits.filter(v => v.inpatient_admissions && v.inpatient_admissions.some(a => a.status === 'admitted')).length,
     total: visits.length
   });
