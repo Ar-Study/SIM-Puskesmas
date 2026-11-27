@@ -4,12 +4,20 @@
   import { supabase } from '$lib/supabase';
   import { formatDate, formatCurrency } from '$lib/utils/helpers';
 
+  function getLocalDateString(date = new Date()) {
+    const y = date.getFullYear();
+    const m = String(date.getMonth() + 1).padStart(2, '0');
+    const d = String(date.getDate()).padStart(2, '0');
+    return `${y}-${m}-${d}`;
+  }
+
   let prescriptions = $state([]);
   let drugs = $state([]);
   let loading = $state(true);
   let activeTab = $state('prescriptions');
   let searchDrug = $state('');
   let searchPrescription = $state('');
+  let filterDate = $state('');
 
   function appPath(path) {
     return `${base}${path}`;
@@ -36,26 +44,36 @@
     })
   );
 
-  async function loadData() {
+  async function loadData(dateValue = filterDate) {
     loading = true;
     try {
-      const [prescRes, drugsRes] = await Promise.all([
-        supabase
-          .from('prescriptions')
-          .select(`
+      let prescQuery = supabase
+        .from('prescriptions')
+        .select(`
+          *,
+          patient_visitations (
+            visit_id,
+            patients (full_name, no_rm),
+            clinics (name)
+          ),
+          employees (full_name),
+          prescription_items (
             *,
-            patient_visitations (
-              visit_id,
-              patients (full_name, no_rm),
-              clinics (name)
-            ),
-            employees (full_name),
-            prescription_items (
-              *,
-              drugs (name, generic_name, unit, stock)
-            )
-          `)
-          .order('created_at', { ascending: false }),
+            drugs (name, generic_name, unit, stock)
+          )
+        `)
+        .order('created_at', { ascending: false });
+
+      if (dateValue) {
+        const start = new Date(`${dateValue}T00:00:00`).toISOString();
+        const end = new Date(`${dateValue}T23:59:59.999`).toISOString();
+        prescQuery = prescQuery.gte('created_at', start).lte('created_at', end);
+      } else {
+        prescQuery = prescQuery.limit(200);
+      }
+
+      const [prescRes, drugsRes] = await Promise.all([
+        prescQuery,
         supabase.from('drugs').select('*').eq('is_active', true).order('name')
       ]);
 
@@ -76,7 +94,8 @@
   }
 
   $effect(() => {
-    loadData();
+    const currentDate = filterDate;
+    loadData(currentDate);
   });
 </script>
 
@@ -112,11 +131,35 @@
       </div>
     {:else if activeTab === 'prescriptions'}
       <div>
-        <div class="mb-4 relative">
-          <svg class="absolute left-3 top-1/2 -translate-y-1/2 w-5 h-5 text-gray-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
-            <path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-5.197-5.197m0 0A7.5 7.5 0 105.196 5.196a7.5 7.5 0 0010.607 10.607z" />
-          </svg>
-          <input type="text" bind:value={searchPrescription} placeholder="Cari ID Rawat Jalan (vst-...), No RM, atau nama pasien..." class="input-field pl-10 font-mono text-sm" />
+        <div class="flex flex-col sm:flex-row gap-3 mb-4">
+          <div class="flex-1 relative">
+            <svg class="absolute left-3 top-1/2 -translate-y-1/2 w-5 h-5 text-gray-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-5.197-5.197m0 0A7.5 7.5 0 105.196 5.196a7.5 7.5 0 0010.607 10.607z" />
+            </svg>
+            <input type="text" bind:value={searchPrescription} placeholder="Cari ID Rawat Jalan (vst-...), No RM, atau nama pasien..." class="input-field pl-10 font-mono text-sm" />
+          </div>
+          <div class="flex flex-wrap items-center gap-2">
+            <input
+              type="date"
+              bind:value={filterDate}
+              aria-label="Filter tanggal"
+              class="input-field w-44"
+            />
+            <button
+              type="button"
+              onclick={() => (filterDate = getLocalDateString())}
+              class="px-3 py-2 rounded-lg text-xs font-medium border transition-colors {filterDate === getLocalDateString() ? 'bg-emerald-600 text-white border-emerald-600' : 'bg-white text-gray-700 border-gray-200 hover:bg-gray-50'}"
+            >
+              Hari Ini
+            </button>
+            <button
+              type="button"
+              onclick={() => (filterDate = '')}
+              class="px-3 py-2 rounded-lg text-xs font-medium border transition-colors {!filterDate ? 'bg-emerald-600 text-white border-emerald-600' : 'bg-white text-gray-700 border-gray-200 hover:bg-gray-50'}"
+            >
+              Semua
+            </button>
+          </div>
         </div>
         {#if filteredPrescriptions.length === 0}
           <div class="text-center py-12 text-gray-400">
@@ -132,6 +175,7 @@
                   <th class="table-header px-4 py-3 text-left">Pasien</th>
                   <th class="table-header px-4 py-3 text-left">Dokter</th>
                   <th class="table-header px-4 py-3 text-left">Poli</th>
+                  <th class="table-header px-4 py-3 text-left">Tanggal</th>
                   <th class="table-header px-4 py-3 text-left">Item</th>
                   <th class="table-header px-4 py-3 text-left">Status</th>
                   <th class="table-header px-4 py-3 text-left">Aksi</th>
@@ -149,6 +193,7 @@
                     <td class="table-cell font-medium">{presc.patient_visitations?.patients?.full_name || '-'}</td>
                     <td class="table-cell">{presc.employees?.full_name || '-'}</td>
                     <td class="table-cell">{presc.patient_visitations?.clinics?.name || '-'}</td>
+                    <td class="table-cell text-xs text-gray-500">{formatDate(presc.created_at)}</td>
                     <td class="table-cell">{presc.prescription_items?.length || 0} obat</td>
                     <td class="table-cell">
                       {#if presc.status === 'dispensed'}

@@ -2,10 +2,18 @@
   import { supabase } from '$lib/supabase';
   import { formatDate } from '$lib/utils/helpers';
 
+  function getLocalDateString(date = new Date()) {
+    const y = date.getFullYear();
+    const m = String(date.getMonth() + 1).padStart(2, '0');
+    const d = String(date.getDate()).padStart(2, '0');
+    return `${y}-${m}-${d}`;
+  }
+
   let orders = $state([]);
   let catalog = $state([]);
   let loading = $state(true);
   let search = $state('');
+  let filterDate = $state('');
   let activeTab = $state('incoming');
   let selectedOrder = $state(null);
   let analysisResults = $state({});
@@ -25,22 +33,32 @@
     })
   );
 
-  async function loadOrders() {
+  async function loadOrders(dateValue = filterDate) {
     loading = true;
     try {
+      let orderQuery = supabase
+        .from('lab_orders')
+        .select(`
+          *,
+          patient_visitations (
+            visit_id,
+            patients (full_name, no_rm),
+            clinics (name)
+          ),
+          lab_analysis (*)
+        `)
+        .order('order_date', { ascending: false });
+
+      if (dateValue) {
+        const start = new Date(`${dateValue}T00:00:00`).toISOString();
+        const end = new Date(`${dateValue}T23:59:59.999`).toISOString();
+        orderQuery = orderQuery.gte('order_date', start).lte('order_date', end);
+      } else {
+        orderQuery = orderQuery.limit(200);
+      }
+
       const [ordersRes, catalogRes] = await Promise.all([
-        supabase
-          .from('lab_orders')
-          .select(`
-            *,
-            patient_visitations (
-              visit_id,
-              patients (full_name, no_rm),
-              clinics (name)
-            ),
-            lab_analysis (*)
-          `)
-          .order('order_date', { ascending: false }),
+        orderQuery,
         supabase.from('lab_test_catalog').select('*').eq('is_active', true)
       ]);
 
@@ -119,7 +137,8 @@
   }
 
   $effect(() => {
-    loadOrders();
+    const currentDate = filterDate;
+    loadOrders(currentDate);
   });
 </script>
 
@@ -134,14 +153,34 @@
   </div>
 
   <div class="card">
-    <div class="flex flex-col sm:flex-row gap-4 mb-6">
+    <div class="flex flex-col lg:flex-row gap-3 mb-6">
       <div class="flex-1 relative">
         <svg class="absolute left-3 top-1/2 -translate-y-1/2 w-5 h-5 text-gray-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
           <path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-5.197-5.197m0 0A7.5 7.5 0 105.196 5.196a7.5 7.5 0 0010.607 10.607z" />
         </svg>
         <input type="text" bind:value={search} placeholder="Cari ID Rawat Jalan (vst-...), No RM, atau nama pasien..." class="input-field pl-10 font-mono text-sm" />
       </div>
-      <div class="flex gap-2">
+      <div class="flex flex-wrap items-center gap-2">
+        <input
+          type="date"
+          bind:value={filterDate}
+          aria-label="Filter tanggal"
+          class="input-field w-44"
+        />
+        <button
+          type="button"
+          onclick={() => (filterDate = getLocalDateString())}
+          class="px-3 py-2 rounded-lg text-xs font-medium border transition-colors {filterDate === getLocalDateString() ? 'bg-emerald-600 text-white border-emerald-600' : 'bg-white text-gray-700 border-gray-200 hover:bg-gray-50'}"
+        >
+          Hari Ini
+        </button>
+        <button
+          type="button"
+          onclick={() => (filterDate = '')}
+          class="px-3 py-2 rounded-lg text-xs font-medium border transition-colors {!filterDate ? 'bg-emerald-600 text-white border-emerald-600' : 'bg-white text-gray-700 border-gray-200 hover:bg-gray-50'}"
+        >
+          Semua
+        </button>
         <button
           onclick={() => activeTab = 'incoming'}
           class="px-4 py-2 rounded-lg font-medium text-sm transition-colors {activeTab === 'incoming' ? 'bg-emerald-600 text-white' : 'bg-gray-100 text-gray-600 hover:bg-gray-200'}"

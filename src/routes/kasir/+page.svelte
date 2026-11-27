@@ -4,10 +4,18 @@
   import { supabase } from '$lib/supabase';
   import { formatDate, formatCurrency } from '$lib/utils/helpers';
 
+  function getLocalDateString(date = new Date()) {
+    const y = date.getFullYear();
+    const m = String(date.getMonth() + 1).padStart(2, '0');
+    const d = String(date.getDate()).padStart(2, '0');
+    return `${y}-${m}-${d}`;
+  }
+
   let invoices = $state([]);
   let loading = $state(true);
   let search = $state('');
   let filterStatus = $state('all');
+  let filterDate = $state('');
 
   function appPath(path) {
     return `${base}${path}`;
@@ -34,10 +42,10 @@
     totalPaid: invoices.filter(i => i.status === 'paid').reduce((s, i) => s + (i.net_amount || 0), 0)
   });
 
-  async function loadInvoices() {
+  async function loadInvoices(dateValue = filterDate) {
     loading = true;
     try {
-      const { data, error } = await supabase
+      let query = supabase
         .from('billing_invoices')
         .select(`
           *,
@@ -50,6 +58,16 @@
           )
         `)
         .order('created_at', { ascending: false });
+
+      if (dateValue) {
+        const start = new Date(`${dateValue}T00:00:00`).toISOString();
+        const end = new Date(`${dateValue}T23:59:59.999`).toISOString();
+        query = query.gte('created_at', start).lte('created_at', end);
+      } else {
+        query = query.limit(200);
+      }
+
+      const { data, error } = await query;
 
       if (error) throw error;
       invoices = data || [];
@@ -65,7 +83,8 @@
   }
 
   $effect(() => {
-    loadInvoices();
+    const currentDate = filterDate;
+    loadInvoices(currentDate);
   });
 </script>
 
@@ -87,7 +106,7 @@
   </div>
 
   <div class="card">
-    <div class="flex flex-col sm:flex-row gap-4 mb-6">
+    <div class="flex flex-col lg:flex-row gap-3 mb-6">
       <div class="flex-1 relative">
         <svg class="absolute left-3 top-1/2 -translate-y-1/2 w-5 h-5 text-gray-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
           <path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-5.197-5.197m0 0A7.5 7.5 0 105.196 5.196a7.5 7.5 0 0010.607 10.607z" />
@@ -99,11 +118,33 @@
           class="input-field pl-10 font-mono text-sm"
         />
       </div>
-      <select bind:value={filterStatus} class="select-field sm:w-48">
-        <option value="all">Semua Status</option>
-        <option value="unpaid">Belum Bayar</option>
-        <option value="paid">Sudah Bayar</option>
-      </select>
+      <div class="flex flex-wrap items-center gap-2">
+        <input
+          type="date"
+          bind:value={filterDate}
+          aria-label="Filter tanggal"
+          class="input-field w-44"
+        />
+        <button
+          type="button"
+          onclick={() => (filterDate = getLocalDateString())}
+          class="px-3 py-2 rounded-lg text-xs font-medium border transition-colors {filterDate === getLocalDateString() ? 'bg-emerald-600 text-white border-emerald-600' : 'bg-white text-gray-700 border-gray-200 hover:bg-gray-50'}"
+        >
+          Hari Ini
+        </button>
+        <button
+          type="button"
+          onclick={() => (filterDate = '')}
+          class="px-3 py-2 rounded-lg text-xs font-medium border transition-colors {!filterDate ? 'bg-emerald-600 text-white border-emerald-600' : 'bg-white text-gray-700 border-gray-200 hover:bg-gray-50'}"
+        >
+          Semua
+        </button>
+        <select bind:value={filterStatus} class="select-field sm:w-44">
+          <option value="all">Semua Status</option>
+          <option value="unpaid">Belum Bayar</option>
+          <option value="paid">Sudah Bayar</option>
+        </select>
+      </div>
     </div>
 
     {#if loading}
