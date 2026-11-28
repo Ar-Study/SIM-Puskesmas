@@ -59,7 +59,7 @@
           .order('admission_date', { ascending: false }),
         supabase
           .from('inpatient_admissions')
-          .select('*, patients(full_name, no_rm), inpatient_beds(bed_number, inpatient_rooms(name))')
+          .select('*, patients(full_name, no_rm), inpatient_beds(bed_number, inpatient_rooms(name)), patient_visitations(visit_id)')
           .eq('status', 'discharged')
           .order('discharge_date', { ascending: false })
           .limit(50)
@@ -438,17 +438,24 @@
           <table class="w-full">
             <thead>
               <tr>
+                <th class="table-header px-4 py-3 text-left">ID Rawat Jalan</th>
                 <th class="table-header px-4 py-3 text-left">No RM</th>
                 <th class="table-header px-4 py-3 text-left">Nama Pasien</th>
                 <th class="table-header px-4 py-3 text-left">Kamar / Bed</th>
                 <th class="table-header px-4 py-3 text-left">Masuk</th>
                 <th class="table-header px-4 py-3 text-left">Pulang</th>
                 <th class="table-header px-4 py-3 text-left">Kondisi</th>
+                <th class="table-header px-4 py-3 text-center">Aksi</th>
               </tr>
             </thead>
             <tbody class="divide-y divide-gray-100">
               {#each admissionsHistory as adm}
                 <tr class="hover:bg-gray-50 transition-colors">
+                  <td class="table-cell">
+                    <span class="font-mono text-xs font-semibold px-2 py-0.5 rounded bg-slate-100 text-slate-800 border border-slate-200">
+                      {adm.visit_id || adm.patient_visitations?.visit_id || '-'}
+                    </span>
+                  </td>
                   <td class="table-cell font-mono text-xs">{adm.patients?.no_rm || '-'}</td>
                   <td class="table-cell font-medium">{adm.patients?.full_name || '-'}</td>
                   <td class="table-cell text-xs">{adm.inpatient_beds?.inpatient_rooms?.name || '-'} - Bed {adm.inpatient_beds?.bed_number || '-'}</td>
@@ -466,6 +473,11 @@
                     {:else}
                       <span class="badge badge-gray">Lainnya</span>
                     {/if}
+                  </td>
+                  <td class="table-cell text-center">
+                    <a href={appPath(`/rawat-inap/${adm.admission_id}`)} class="inline-flex items-center gap-1 text-sm text-primary-600 hover:text-primary-800 font-medium">
+                      Detail
+                    </a>
                   </td>
                 </tr>
               {/each}

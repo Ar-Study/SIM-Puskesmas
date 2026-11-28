@@ -265,6 +265,9 @@
             {#each filteredVisits as visit}
               {@const isIgd = visit.clinic_id === 'POL-IGD' || visit.visit_type === 'igd'}
               {@const activeAdmission = visit.inpatient_admissions?.find(a => a.status === 'admitted')}
+              {@const dischargedAdmission = visit.inpatient_admissions?.find(a => a.status === 'discharged')}
+              {@const latestAdmission = activeAdmission || dischargedAdmission || visit.inpatient_admissions?.[0]}
+              {@const isRanapLocked = Boolean(latestAdmission) || visit.status_keluar === '1'}
               <tr
                 class="hover:bg-gray-50 cursor-pointer transition-colors"
                 onclick={() => goToDetail(visit.visit_id)}
@@ -326,6 +329,10 @@
                       <span class="badge badge-purple text-[10px] bg-purple-100 text-purple-800">
                         Dirawat Inap
                       </span>
+                    {:else if dischargedAdmission || visit.status_keluar === '1'}
+                      <span class="badge badge-gray text-[10px]">
+                        Pulang Ranap
+                      </span>
                     {/if}
                   </div>
                 </td>
@@ -335,19 +342,19 @@
                       type="button"
                       class="btn-secondary btn-sm text-xs py-1 px-2.5"
                       onclick={() => goToDetail(visit.visit_id)}
-                      title="Buka workstation rawat jalan"
+                      title={isRanapLocked ? 'Lihat riwayat rawat jalan (terkunci)' : 'Buka workstation rawat jalan'}
                     >
-                      Pemeriksaan
+                      {isRanapLocked ? 'Lihat' : 'Pemeriksaan'}
                     </button>
-                    {#if activeAdmission}
+                    {#if latestAdmission}
                       <a
-                        href={appPath(`/rawat-inap/${activeAdmission.admission_id}`)}
+                        href={appPath(`/rawat-inap/${latestAdmission.admission_id}`)}
                         class="btn-secondary btn-sm text-xs py-1 px-2.5 bg-purple-50 text-purple-700 border-purple-200 hover:bg-purple-100"
                         title="Lihat Rawat Inap"
                       >
                         Lihat Ranap
                       </a>
-                    {:else}
+                    {:else if !isRanapLocked}
                       <button
                         type="button"
                         class="btn-primary btn-sm text-xs py-1 px-2.5 bg-indigo-600 hover:bg-indigo-700 text-white flex items-center gap-1"

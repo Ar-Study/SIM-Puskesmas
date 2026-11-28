@@ -207,7 +207,7 @@
     {/if}
 
     <aside
-      class="fixed inset-y-0 left-0 z-50 flex flex-col bg-white border-r border-gray-200 transition-all duration-300 ease-in-out
+      class="print:hidden fixed inset-y-0 left-0 z-50 flex flex-col bg-white border-r border-gray-200 transition-all duration-300 ease-in-out
         {sidebarCollapsed ? 'w-[72px]' : 'w-64'}
         {sidebarOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'}"
     >
@@ -554,10 +554,10 @@
     <div
       class="flex flex-col flex-1 {sidebarCollapsed
         ? 'lg:ml-[72px]'
-        : 'lg:ml-64'} transition-all duration-300"
+        : 'lg:ml-64'} print:ml-0 transition-all duration-300"
     >
       <header
-        class="sticky top-0 z-30 flex items-center h-16 px-4 bg-white/80 backdrop-blur-md border-b border-gray-200 gap-4"
+        class="print:hidden sticky top-0 z-30 flex items-center h-16 px-4 bg-white/80 backdrop-blur-md border-b border-gray-200 gap-4"
       >
         <button
           class="flex items-center justify-center w-10 h-10 rounded-lg text-gray-500 hover:bg-gray-100 hover:text-gray-700 transition-colors lg:hidden"

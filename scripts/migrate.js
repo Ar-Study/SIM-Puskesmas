@@ -29,7 +29,8 @@ const MIGRATIONS = [
   '010_public_apm_rpc.sql',
   '011_unique_patient_nik.sql',
   '012_hybrid_drug_catalog.sql',
-  '013_hybrid_tariff_catalog.sql'
+  '013_hybrid_tariff_catalog.sql',
+  '014_fix_billing_rls.sql'
 ];
 
 async function migrate() {

@@ -105,8 +105,10 @@
         .limit(15);
 
       if (err) throw err;
-      // Filter out visits that are already actively admitted
-      recentVisits = (data || []).filter(v => !v.inpatient_admissions?.some(a => a.status === 'admitted'));
+      // Filter out visits that already have an admission or already exited
+      recentVisits = (data || []).filter(
+        v => (!v.inpatient_admissions || v.inpatient_admissions.length === 0)
+      );
     } catch (e) {
       console.error('Gagal memuat kunjungan terbaru:', e);
     }
@@ -184,8 +186,10 @@
       const { data, error: err } = await query;
       if (err) throw err;
 
-      // Filter out visits that already have an active admission
-      visitResults = (data || []).filter(v => !v.inpatient_admissions?.some(a => a.status === 'admitted'));
+      // Filter out visits that already have an admission
+      visitResults = (data || []).filter(
+        v => (!v.inpatient_admissions || v.inpatient_admissions.length === 0)
+      );
     } catch (e) {
       console.error('Gagal cari kunjungan rawat jalan:', e);
     } finally {
@@ -330,7 +334,6 @@
     </a>
     <div>
       <h1 class="text-2xl font-bold text-gray-900">Admisi Pasien Rawat Inap</h1>
-      <p class="text-sm text-gray-500 mt-1">Alur: Pilih ID Rawat Jalan / IGD (vst-...) &gt; Alokasi Bed &gt; Selesai</p>
     </div>
   </div>
 

@@ -75,6 +75,31 @@
   let invoice = $state(null);
   let admission = $state(null);
   let copiedId = $state(false);
+  let isLockedByInpatient = $derived(Boolean(admission) || visit?.status_keluar === '1');
+
+  function guardInpatientLock() {
+    if (isLockedByInpatient) {
+      showToast('Kunjungan sudah masuk/selesai Rawat Inap dan terkunci di Rawat Jalan', 'error');
+      return true;
+    }
+    return false;
+  }
+
+  async function syncUnpaidInvoiceTotal(billsList) {
+    if (!invoice || invoice.status !== 'unpaid') return;
+    const totalAmount = billsList.reduce((sum, b) => sum + (b.amount || 0), 0);
+    const discount = invoice.discount || 0;
+    const netAmount = Math.max(0, totalAmount - discount);
+    const { data, error } = await supabase
+      .from('billing_invoices')
+      .update({ total_amount: totalAmount, net_amount: netAmount })
+      .eq('invoice_id', invoice.invoice_id)
+      .select()
+      .single();
+    if (!error && data) {
+      invoice = data;
+    }
+  }
 
   function copyVisitId() {
     navigator.clipboard?.writeText(visitId);
@@ -271,6 +296,7 @@
   }
 
   async function createInvoice() {
+    if (guardInpatientLock()) return;
     saving = true;
     try {
       const totalAmount = totalBiaya;
@@ -278,6 +304,7 @@
         .from('billing_invoices')
         .insert({
           visit_id: visitId,
+          puskesmas_id: visit?.puskesmas_id || profile?.puskesmas_id || null,
           total_amount: totalAmount,
           discount: 0,
           net_amount: totalAmount,
@@ -331,6 +358,7 @@
 
   // === ASESMEN ===
   async function saveAssessment() {
+    if (guardInpatientLock()) return;
     saving = true;
     try {
       const payload = {
@@ -377,6 +405,7 @@
 
   // === CPPT ===
   async function addCpptEntry() {
+    if (guardInpatientLock()) return;
     if (!cpptForm.subyektif && !cpptForm.obyektif && !cpptForm.assessment && !cpptForm.planning) return;
     saving = true;
     try {
@@ -433,6 +462,7 @@
   }
 
   async function addDiagnosis(dx, type = 'sekunder') {
+    if (guardInpatientLock()) return;
     try {
       const existing = patientDiagnoses.find(d => d.diagnosis_id === dx.diagnosis_id);
       if (existing) {
@@ -463,6 +493,7 @@
   }
 
   async function removeDiagnosis(recordId) {
+    if (guardInpatientLock()) return;
     try {
       const { error } = await supabase
         .from('patient_diagnoses')
@@ -480,6 +511,7 @@
   }
 
   async function updateDiagnosisType(recordId, newType) {
+    if (guardInpatientLock()) return;
     try {
       const { error } = await supabase
         .from('patient_diagnoses')
@@ -520,6 +552,7 @@
   }
 
   async function orderLabTest(test) {
+    if (guardInpatientLock()) return;
     try {
       const payload = {
         visit_id: visitId,
@@ -547,6 +580,7 @@
   }
 
   async function cancelLabOrder(orderId) {
+    if (guardInpatientLock()) return;
     try {
       const { error } = await supabase
         .from('lab_orders')
@@ -588,6 +622,7 @@
   }
 
   function selectDrug(drug) {
+    if (guardInpatientLock()) return;
     currentDrug = drug;
     drugQuantity = 1;
     drugDosage = '';
@@ -598,6 +633,7 @@
   }
 
   function addPrescriptionItem() {
+    if (guardInpatientLock()) return;
     if (!currentDrug || !drugQuantity) return;
     prescriptionItems = [...prescriptionItems, {
       drug_id: currentDrug.drug_id,
@@ -618,6 +654,7 @@
   }
 
   async function submitPrescription() {
+    if (guardInpatientLock()) return;
     if (prescriptionItems.length === 0) return;
     saving = true;
     try {
@@ -691,6 +728,7 @@
   }
 
   async function addBill(tariff) {
+    if (guardInpatientLock()) return;
     try {
       const qty = billQuantity || 1;
       const amount = tariff.price * qty;
@@ -712,8 +750,10 @@
         .single();
       if (error) throw error;
 
-      treatmentBills = [{ ...data, tariff_detail: data.tariffs }, ...treatmentBills];
+      const updatedBills = [{ ...data, tariff_detail: data.tariffs }, ...treatmentBills];
+      treatmentBills = updatedBills;
       billQuantity = 1;
+      await syncUnpaidInvoiceTotal(updatedBills);
       await logAudit('CREATE', 'treatment_bills', data.id, null, payload);
       showToast(`Tagihan "${tariff.name}" ditambahkan`);
     } catch (e) {
@@ -723,6 +763,7 @@
   }
 
   async function removeBill(recordId) {
+    if (guardInpatientLock()) return;
     try {
       const { error } = await supabase
         .from('treatment_bills')
@@ -730,7 +771,9 @@
         .eq('id', recordId);
       if (error) throw error;
 
-      treatmentBills = treatmentBills.filter(b => b.id !== recordId);
+      const updatedBills = treatmentBills.filter(b => b.id !== recordId);
+      treatmentBills = updatedBills;
+      await syncUnpaidInvoiceTotal(updatedBills);
       await logAudit('DELETE', 'treatment_bills', recordId);
       showToast('Tagihan dihapus');
     } catch (e) {
@@ -740,6 +783,7 @@
   }
 
   async function markAsExamined() {
+    if (guardInpatientLock()) return;
     try {
       saving = true;
 
@@ -758,13 +802,14 @@
         .from('billing_invoices')
         .select('invoice_id')
         .eq('visit_id', visitId)
-        .single();
+        .maybeSingle();
 
       if (!existingInvoice) {
         const { data: invData, error: invErr } = await supabase
           .from('billing_invoices')
           .insert({
             visit_id: visitId,
+            puskesmas_id: visit?.puskesmas_id || profile?.puskesmas_id || null,
             total_amount: totalAmount,
             discount: 0,
             net_amount: netAmount,
@@ -880,7 +925,7 @@
             </div>
           </div>
         </div>
-        <div class="flex items-center gap-2">
+        <div class="flex items-center gap-2 flex-wrap">
           {#if admission && admission.status === 'admitted'}
             <a
               href={appPath(`/rawat-inap/${admission.admission_id}`)}
@@ -891,7 +936,14 @@
               </svg>
               Dirawat Inap ({admission.inpatient_beds?.inpatient_rooms?.name || 'Bed'} {admission.inpatient_beds?.bed_number || ''})
             </a>
-          {:else}
+          {:else if admission && admission.status === 'discharged'}
+            <a
+              href={appPath(`/rawat-inap/${admission.admission_id}`)}
+              class="btn-secondary btn-sm bg-gray-100 text-gray-700 border-gray-300 hover:bg-gray-200 flex items-center gap-1.5"
+            >
+              Pulang Rawat Inap
+            </a>
+          {:else if !isLockedByInpatient}
             <a
               href={appPath(`/rawat-inap/admit?visit_id=${visitId}`)}
               class="btn-secondary btn-sm bg-indigo-50 text-indigo-700 border-indigo-200 hover:bg-indigo-100 flex items-center gap-1.5"
@@ -903,27 +955,29 @@
               Pindah ke Rawat Inap
             </a>
           {/if}
-          {#if visit.status_periksa === '0'}
-            <button class="btn-success btn-sm" onclick={markAsExamined}>
-              <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
-                <path stroke-linecap="round" stroke-linejoin="round" d="M4.5 12.75l6 6 9-13.5" />
-              </svg>
-              Selesai Periksa
-            </button>
-          {:else if !invoice}
-            <button class="btn-primary btn-sm" onclick={createInvoice}>
-              <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
-                <path stroke-linecap="round" stroke-linejoin="round" d="M12 9v6m3-3H9" />
-              </svg>
-              Buat Tagihan
-            </button>
-          {:else}
-            <span class="badge badge-success">
-              <svg class="w-3.5 h-3.5 mr-1" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
-                <path stroke-linecap="round" stroke-linejoin="round" d="M4.5 12.75l6 6 9-13.5" />
-              </svg>
-              Sudah Diperiksa
-            </span>
+          {#if !isLockedByInpatient}
+            {#if visit.status_periksa === '0'}
+              <button class="btn-success btn-sm" onclick={markAsExamined}>
+                <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M4.5 12.75l6 6 9-13.5" />
+                </svg>
+                Selesai Periksa
+              </button>
+            {:else if !invoice}
+              <button class="btn-primary btn-sm" onclick={createInvoice}>
+                <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M12 9v6m3-3H9" />
+                </svg>
+                Buat Tagihan
+              </button>
+            {:else}
+              <span class="badge badge-success">
+                <svg class="w-3.5 h-3.5 mr-1" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M4.5 12.75l6 6 9-13.5" />
+                </svg>
+                Sudah Diperiksa
+              </span>
+            {/if}
           {/if}
           <button class="btn-secondary btn-sm" onclick={() => goto(appPath('/rawat-jalan'))}>
             <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
@@ -934,6 +988,34 @@
         </div>
       </div>
     </div>
+
+    {#if isLockedByInpatient}
+      <div class="bg-amber-50 border border-amber-200 rounded-xl p-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+        <div class="flex items-start gap-3">
+          <svg class="w-5 h-5 text-amber-600 mt-0.5 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M16.5 10.5V6.75a4.5 4.5 0 10-9 0v3.75m-.75 11.25h10.5a2.25 2.25 0 002.25-2.25v-6.75a2.25 2.25 0 00-2.25-2.25H6.75a2.25 2.25 0 00-2.25 2.25v6.75a2.25 2.25 0 002.25 2.25z" />
+          </svg>
+          <div>
+            <p class="text-sm font-semibold text-amber-900">
+              {admission?.status === 'discharged' || visit?.status_keluar === '1'
+                ? 'Pasien Sudah Pulang / Sembuh dari Rawat Inap'
+                : 'Pasien Sudah Masuk Rawat Inap'}
+            </p>
+            <p class="text-xs text-amber-700 mt-0.5">
+              Workstation Rawat Jalan dikunci (hanya-baca) dan tidak dapat menambahkan atau mengubah tindakan, diagnosis, lab, maupun resep lagi.
+            </p>
+          </div>
+        </div>
+        {#if admission}
+          <a
+            href={appPath(`/rawat-inap/${admission.admission_id}`)}
+            class="btn-secondary btn-sm bg-white border-amber-300 text-amber-900 hover:bg-amber-100 shrink-0"
+          >
+            Buka Detail Rawat Inap
+          </a>
+        {/if}
+      </div>
+    {/if}
 
     <!-- Tabs -->
     <div class="bg-white rounded-xl shadow-sm border border-gray-200">
@@ -979,7 +1061,7 @@
       <div class="p-6">
         <!-- TAB: ASESMEN -->
         {#if activeTab === 'asesmen'}
-          <div class="space-y-6">
+          <fieldset disabled={isLockedByInpatient} class="space-y-6">
             <div>
               <h3 class="text-lg font-semibold text-gray-900 mb-4">Tanda Vital & Pemeriksaan Fisik</h3>
               <div class="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-4">
@@ -1045,64 +1127,68 @@
                 bind:value={assessment.objective}></textarea>
             </div>
 
-            <div class="flex justify-end">
-              <button class="btn-primary" onclick={saveAssessment} disabled={saving}>
-                {#if saving}
-                  <svg class="w-4 h-4 mr-2 animate-spin" fill="none" viewBox="0 0 24 24">
-                    <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
-                    <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"></path>
-                  </svg>
-                  Menyimpan...
-                {:else}
-                  <svg class="w-4 h-4 mr-2" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
-                    <path stroke-linecap="round" stroke-linejoin="round" d="M4.5 12.75l6 6 9-13.5" />
-                  </svg>
-                  Simpan Asesmen
-                {/if}
-              </button>
-            </div>
-          </div>
+            {#if !isLockedByInpatient}
+              <div class="flex justify-end">
+                <button class="btn-primary" onclick={saveAssessment} disabled={saving}>
+                  {#if saving}
+                    <svg class="w-4 h-4 mr-2 animate-spin" fill="none" viewBox="0 0 24 24">
+                      <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+                      <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"></path>
+                    </svg>
+                    Menyimpan...
+                  {:else}
+                    <svg class="w-4 h-4 mr-2" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                      <path stroke-linecap="round" stroke-linejoin="round" d="M4.5 12.75l6 6 9-13.5" />
+                    </svg>
+                    Simpan Asesmen
+                  {/if}
+                </button>
+              </div>
+            {/if}
+          </fieldset>
 
         <!-- TAB: CPPT -->
         {:else if activeTab === 'cppt'}
           <div class="space-y-6">
-            <div class="bg-gray-50 rounded-xl p-5">
-              <h3 class="text-md font-semibold text-gray-900 mb-4">Tambah CPPT Baru</h3>
-              <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <div>
-                  <label class="label">Subyektif</label>
-                  <textarea class="input-field" rows="3" placeholder="Keluhan pasien..."
-                    bind:value={cpptForm.subyektif}></textarea>
+            {#if !isLockedByInpatient}
+              <div class="bg-gray-50 rounded-xl p-5">
+                <h3 class="text-md font-semibold text-gray-900 mb-4">Tambah CPPT Baru</h3>
+                <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  <div>
+                    <label class="label">Subyektif</label>
+                    <textarea class="input-field" rows="3" placeholder="Keluhan pasien..."
+                      bind:value={cpptForm.subyektif}></textarea>
+                  </div>
+                  <div>
+                    <label class="label">Objektif</label>
+                    <textarea class="input-field" rows="3" placeholder="Hasil pemeriksaan..."
+                      bind:value={cpptForm.obyektif}></textarea>
+                  </div>
+                  <div>
+                    <label class="label">Assessment</label>
+                    <textarea class="input-field" rows="3" placeholder="Diagnosis kerja / analisa..."
+                      bind:value={cpptForm.assessment}></textarea>
+                  </div>
+                  <div>
+                    <label class="label">Planning</label>
+                    <textarea class="input-field" rows="3" placeholder="Rencana tindakan / terapi..."
+                      bind:value={cpptForm.planning}></textarea>
+                  </div>
                 </div>
-                <div>
-                  <label class="label">Objektif</label>
-                  <textarea class="input-field" rows="3" placeholder="Hasil pemeriksaan..."
-                    bind:value={cpptForm.obyektif}></textarea>
-                </div>
-                <div>
-                  <label class="label">Assessment</label>
-                  <textarea class="input-field" rows="3" placeholder="Diagnosis kerja / analisa..."
-                    bind:value={cpptForm.assessment}></textarea>
-                </div>
-                <div>
-                  <label class="label">Planning</label>
-                  <textarea class="input-field" rows="3" placeholder="Rencana tindakan / terapi..."
-                    bind:value={cpptForm.planning}></textarea>
+                <div class="flex justify-end mt-4">
+                  <button class="btn-primary" onclick={addCpptEntry} disabled={saving}>
+                    {#if saving}
+                      Menyimpan...
+                    {:else}
+                      <svg class="w-4 h-4 mr-2" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M12 4.5v15m7.5-7.5h-15" />
+                      </svg>
+                      Tambah CPPT
+                    {/if}
+                  </button>
                 </div>
               </div>
-              <div class="flex justify-end mt-4">
-                <button class="btn-primary" onclick={addCpptEntry} disabled={saving}>
-                  {#if saving}
-                    Menyimpan...
-                  {:else}
-                    <svg class="w-4 h-4 mr-2" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
-                      <path stroke-linecap="round" stroke-linejoin="round" d="M12 4.5v15m7.5-7.5h-15" />
-                    </svg>
-                    Tambah CPPT
-                  {/if}
-                </button>
-              </div>
-            </div>
+            {/if}
 
             <div>
               <h3 class="text-md font-semibold text-gray-900 mb-3">Riwayat CPPT</h3>
@@ -1156,42 +1242,44 @@
         <!-- TAB: DIAGNOSIS -->
         {:else if activeTab === 'diagnosis'}
           <div class="space-y-6">
-            <div>
-              <label class="label">Cari Diagnosis ICD-10</label>
-              <div class="relative">
-                <svg class="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
-                  <path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-5.197-5.197m0 0A7.5 7.5 0 105.196 5.196a7.5 7.5 0 0010.607 10.607z" />
-                </svg>
-                <input type="text" class="input-field pl-10" placeholder="Ketik kode atau nama diagnosis..."
-                  value={diagnosisSearch} oninput={handleDiagnosisSearch} />
-                {#if searchingDiagnosis}
-                  <div class="absolute right-3 top-1/2 -translate-y-1/2">
-                    <div class="w-4 h-4 border-2 border-gray-300 border-t-emerald-600 rounded-full animate-spin"></div>
+            {#if !isLockedByInpatient}
+              <div>
+                <label class="label">Cari Diagnosis ICD-10</label>
+                <div class="relative">
+                  <svg class="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-5.197-5.197m0 0A7.5 7.5 0 105.196 5.196a7.5 7.5 0 0010.607 10.607z" />
+                  </svg>
+                  <input type="text" class="input-field pl-10" placeholder="Ketik kode atau nama diagnosis..."
+                    value={diagnosisSearch} oninput={handleDiagnosisSearch} />
+                  {#if searchingDiagnosis}
+                    <div class="absolute right-3 top-1/2 -translate-y-1/2">
+                      <div class="w-4 h-4 border-2 border-gray-300 border-t-emerald-600 rounded-full animate-spin"></div>
+                    </div>
+                  {/if}
+                </div>
+                {#if diagnosisResults.length > 0}
+                  <div class="mt-2 border border-gray-200 rounded-lg max-h-60 overflow-y-auto bg-white shadow-sm">
+                    {#each diagnosisResults as dx}
+                      <button
+                        class="flex items-center justify-between w-full px-4 py-3 text-left hover:bg-gray-50 border-b border-gray-100 last:border-0"
+                        onclick={() => addDiagnosis(dx)}
+                      >
+                        <div>
+                          <span class="text-sm font-mono font-semibold text-primary-700">{dx.code}</span>
+                          <span class="text-sm text-gray-700 ml-2">{dx.name}</span>
+                          {#if dx.category}
+                            <span class="badge badge-gray ml-2 text-[10px]">{dx.category}</span>
+                          {/if}
+                        </div>
+                        <svg class="w-4 h-4 text-emerald-600" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                          <path stroke-linecap="round" stroke-linejoin="round" d="M12 4.5v15m7.5-7.5h-15" />
+                        </svg>
+                      </button>
+                    {/each}
                   </div>
                 {/if}
               </div>
-              {#if diagnosisResults.length > 0}
-                <div class="mt-2 border border-gray-200 rounded-lg max-h-60 overflow-y-auto bg-white shadow-sm">
-                  {#each diagnosisResults as dx}
-                    <button
-                      class="flex items-center justify-between w-full px-4 py-3 text-left hover:bg-gray-50 border-b border-gray-100 last:border-0"
-                      onclick={() => addDiagnosis(dx)}
-                    >
-                      <div>
-                        <span class="text-sm font-mono font-semibold text-primary-700">{dx.code}</span>
-                        <span class="text-sm text-gray-700 ml-2">{dx.name}</span>
-                        {#if dx.category}
-                          <span class="badge badge-gray ml-2 text-[10px]">{dx.category}</span>
-                        {/if}
-                      </div>
-                      <svg class="w-4 h-4 text-emerald-600" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
-                        <path stroke-linecap="round" stroke-linejoin="round" d="M12 4.5v15m7.5-7.5h-15" />
-                      </svg>
-                    </button>
-                  {/each}
-                </div>
-              {/if}
-            </div>
+            {/if}
 
             <div>
               <h3 class="text-md font-semibold text-gray-900 mb-3">Diagnosis Pasien</h3>
@@ -1220,7 +1308,8 @@
                           <td class="table-cell">{pd.diagnosis_detail?.name || '-'}</td>
                           <td class="table-cell">
                             <select
-                              class="text-xs px-2 py-1 rounded-lg border border-gray-300 focus:outline-none focus:ring-1 focus:ring-primary-500
+                              disabled={isLockedByInpatient}
+                              class="text-xs px-2 py-1 rounded-lg border border-gray-300 focus:outline-none focus:ring-1 focus:ring-primary-500 disabled:opacity-70
                                 {pd.diagnosis_type === 'primer' ? 'bg-red-50 text-red-700' : 'bg-blue-50 text-blue-700'}"
                               value={pd.diagnosis_type}
                               onchange={(e) => updateDiagnosisType(pd.id, e.target.value)}
@@ -1230,15 +1319,19 @@
                             </select>
                           </td>
                           <td class="table-cell text-center">
-                            <button
-                              class="text-red-500 hover:text-red-700 p-1"
-                              onclick={() => removeDiagnosis(pd.id)}
-                              title="Hapus"
-                            >
-                              <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
-                                <path stroke-linecap="round" stroke-linejoin="round" d="M14.74 9l-.346 9m-4.788 0L9.26 9m9.968-3.21c.342.052.682.107 1.022.166m-1.022-.165L18.16 19.673a2.25 2.25 0 01-2.244 2.077H8.084a2.25 2.25 0 01-2.244-2.077L4.772 5.79m14.456 0a48.108 48.108 0 00-3.478-.397m-12 .562c.34-.059.68-.114 1.022-.165m0 0a48.11 48.11 0 013.478-.397m7.5 0v-.916c0-1.18-.91-2.164-2.09-2.201a51.964 51.964 0 00-3.32 0c-1.18.037-2.09 1.022-2.09 2.201v.916m7.5 0a48.667 48.667 0 00-7.5 0" />
-                              </svg>
-                            </button>
+                            {#if !isLockedByInpatient}
+                              <button
+                                class="text-red-500 hover:text-red-700 p-1"
+                                onclick={() => removeDiagnosis(pd.id)}
+                                title="Hapus"
+                              >
+                                <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                                  <path stroke-linecap="round" stroke-linejoin="round" d="M14.74 9l-.346 9m-4.788 0L9.26 9m9.968-3.21c.342.052.682.107 1.022.166m-1.022-.165L18.16 19.673a2.25 2.25 0 01-2.244 2.077H8.084a2.25 2.25 0 01-2.244-2.077L4.772 5.79m14.456 0a48.108 48.108 0 00-3.478-.397m-12 .562c.34-.059.68-.114 1.022-.165m0 0a48.11 48.11 0 013.478-.397m7.5 0v-.916c0-1.18-.91-2.164-2.09-2.201a51.964 51.964 0 00-3.32 0c-1.18.037-2.09 1.022-2.09 2.201v.916m7.5 0a48.667 48.667 0 00-7.5 0" />
+                                </svg>
+                              </button>
+                            {:else}
+                              <span class="text-gray-300">-</span>
+                            {/if}
                           </td>
                         </tr>
                       {/each}
@@ -1252,33 +1345,35 @@
         <!-- TAB: LABORATORIUM -->
         {:else if activeTab === 'lab'}
           <div class="space-y-6">
-            <div>
-              <label class="label">Cari Pemeriksaan Laboratorium</label>
-              <div class="relative">
-                <svg class="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
-                  <path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-5.197-5.197m0 0A7.5 7.5 0 105.196 5.196a7.5 7.5 0 0010.607 10.607z" />
-                </svg>
-                <input type="text" class="input-field pl-10" placeholder="Ketik nama test atau kategori..."
-                  value={labSearch} oninput={handleLabSearch} />
-              </div>
-              {#if labSearchResults.length > 0}
-                <div class="mt-2 border border-gray-200 rounded-lg max-h-60 overflow-y-auto bg-white shadow-sm">
-                  {#each labSearchResults as test}
-                    <button
-                      class="flex items-center justify-between w-full px-4 py-3 text-left hover:bg-gray-50 border-b border-gray-100 last:border-0"
-                      onclick={() => orderLabTest(test)}
-                    >
-                      <div>
-                        <span class="text-sm font-medium text-gray-900">{test.test_name}</span>
-                        <span class="text-xs text-gray-500 ml-2">{test.category || '-'}</span>
-                        <span class="badge badge-gray ml-2 text-[10px]">{formatCurrency(test.price)}</span>
-                      </div>
-                      <span class="text-xs text-emerald-600 font-medium">Pesan</span>
-                    </button>
-                  {/each}
+            {#if !isLockedByInpatient}
+              <div>
+                <label class="label">Cari Pemeriksaan Laboratorium</label>
+                <div class="relative">
+                  <svg class="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-5.197-5.197m0 0A7.5 7.5 0 105.196 5.196a7.5 7.5 0 0010.607 10.607z" />
+                  </svg>
+                  <input type="text" class="input-field pl-10" placeholder="Ketik nama test atau kategori..."
+                    value={labSearch} oninput={handleLabSearch} />
                 </div>
-              {/if}
-            </div>
+                {#if labSearchResults.length > 0}
+                  <div class="mt-2 border border-gray-200 rounded-lg max-h-60 overflow-y-auto bg-white shadow-sm">
+                    {#each labSearchResults as test}
+                      <button
+                        class="flex items-center justify-between w-full px-4 py-3 text-left hover:bg-gray-50 border-b border-gray-100 last:border-0"
+                        onclick={() => orderLabTest(test)}
+                      >
+                        <div>
+                          <span class="text-sm font-medium text-gray-900">{test.test_name}</span>
+                          <span class="text-xs text-gray-500 ml-2">{test.category || '-'}</span>
+                          <span class="badge badge-gray ml-2 text-[10px]">{formatCurrency(test.price)}</span>
+                        </div>
+                        <span class="text-xs text-emerald-600 font-medium">Pesan</span>
+                      </button>
+                    {/each}
+                  </div>
+                {/if}
+              </div>
+            {/if}
 
             <div>
               <h3 class="text-md font-semibold text-gray-900 mb-3">Order Laboratorium</h3>
@@ -1319,7 +1414,7 @@
                             {/if}
                           </td>
                           <td class="table-cell text-center">
-                            {#if order.status === 'ordered'}
+                            {#if !isLockedByInpatient && order.status === 'ordered'}
                               <button
                                 class="text-red-500 hover:text-red-700 p-1"
                                 onclick={() => cancelLabOrder(order.id)}
@@ -1345,82 +1440,84 @@
         <!-- TAB: RESEP -->
         {:else if activeTab === 'resep'}
           <div class="space-y-6">
-            {#if currentDrug}
-              <div class="bg-emerald-50 border border-emerald-200 rounded-xl p-4">
-                <div class="flex items-center justify-between mb-3">
-                  <div>
-                    <h4 class="font-semibold text-emerald-900">{currentDrug.name}</h4>
-                    <p class="text-sm text-emerald-700">{currentDrug.generic_name || '-'} | {currentDrug.unit} | Stok: {currentDrug.stock}</p>
-                    <p class="text-sm font-medium text-emerald-800 mt-1">{formatCurrency(currentDrug.sell_price)}/unit</p>
+            {#if !isLockedByInpatient}
+              {#if currentDrug}
+                <div class="bg-emerald-50 border border-emerald-200 rounded-xl p-4">
+                  <div class="flex items-center justify-between mb-3">
+                    <div>
+                      <h4 class="font-semibold text-emerald-900">{currentDrug.name}</h4>
+                      <p class="text-sm text-emerald-700">{currentDrug.generic_name || '-'} | {currentDrug.unit} | Stok: {currentDrug.stock}</p>
+                      <p class="text-sm font-medium text-emerald-800 mt-1">{formatCurrency(currentDrug.sell_price)}/unit</p>
+                    </div>
+                    <button class="text-gray-400 hover:text-gray-600" onclick={() => currentDrug = null}>
+                      <svg class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
+                      </svg>
+                    </button>
                   </div>
-                  <button class="text-gray-400 hover:text-gray-600" onclick={() => currentDrug = null}>
-                    <svg class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
-                      <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
+                  <div class="grid grid-cols-2 md:grid-cols-4 gap-3">
+                    <div>
+                      <label class="label">Jumlah</label>
+                      <input type="number" class="input-field" min="1" max={currentDrug.stock}
+                        bind:value={drugQuantity} />
+                    </div>
+                    <div>
+                      <label class="label">Dosis</label>
+                      <input type="text" class="input-field" placeholder="500mg"
+                        bind:value={drugDosage} />
+                    </div>
+                    <div>
+                      <label class="label">Frekuensi</label>
+                      <input type="text" class="input-field" placeholder="3x sehari"
+                        bind:value={drugFrequency} />
+                    </div>
+                    <div>
+                      <label class="label">Durasi</label>
+                      <input type="text" class="input-field" placeholder="7 hari"
+                        bind:value={drugDuration} />
+                    </div>
+                  </div>
+                  <div class="flex justify-end mt-3">
+                    <button class="btn-success btn-sm" onclick={addPrescriptionItem}>
+                      <svg class="w-4 h-4 mr-1" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M12 4.5v15m7.5-7.5h-15" />
+                      </svg>
+                      Tambah ke Resep
+                    </button>
+                  </div>
+                </div>
+              {:else}
+                <div>
+                  <label class="label">Cari Obat</label>
+                  <div class="relative">
+                    <svg class="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                      <path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-5.197-5.197m0 0A7.5 7.5 0 105.196 5.196a7.5 7.5 0 0010.607 10.607z" />
                     </svg>
-                  </button>
+                    <input type="text" class="input-field pl-10" placeholder="Ketik nama obat atau generic name..."
+                      value={drugSearch} oninput={handleDrugSearch} />
+                  </div>
+                  {#if drugResults.length > 0}
+                    <div class="mt-2 border border-gray-200 rounded-lg max-h-60 overflow-y-auto bg-white shadow-sm">
+                      {#each drugResults as drug}
+                        <button
+                          class="flex items-center justify-between w-full px-4 py-3 text-left hover:bg-gray-50 border-b border-gray-100 last:border-0"
+                          onclick={() => selectDrug(drug)}
+                        >
+                          <div>
+                            <span class="text-sm font-medium text-gray-900">{drug.name}</span>
+                            <span class="text-xs text-gray-500 ml-2">{drug.generic_name || ''}</span>
+                            <span class="text-xs text-gray-400 ml-2">| {drug.unit} | Stok: {drug.stock}</span>
+                          </div>
+                          <span class="text-sm font-medium text-emerald-700">{formatCurrency(drug.sell_price)}</span>
+                        </button>
+                      {/each}
+                    </div>
+                  {/if}
                 </div>
-                <div class="grid grid-cols-2 md:grid-cols-4 gap-3">
-                  <div>
-                    <label class="label">Jumlah</label>
-                    <input type="number" class="input-field" min="1" max={currentDrug.stock}
-                      bind:value={drugQuantity} />
-                  </div>
-                  <div>
-                    <label class="label">Dosis</label>
-                    <input type="text" class="input-field" placeholder="500mg"
-                      bind:value={drugDosage} />
-                  </div>
-                  <div>
-                    <label class="label">Frekuensi</label>
-                    <input type="text" class="input-field" placeholder="3x sehari"
-                      bind:value={drugFrequency} />
-                  </div>
-                  <div>
-                    <label class="label">Durasi</label>
-                    <input type="text" class="input-field" placeholder="7 hari"
-                      bind:value={drugDuration} />
-                  </div>
-                </div>
-                <div class="flex justify-end mt-3">
-                  <button class="btn-success btn-sm" onclick={addPrescriptionItem}>
-                    <svg class="w-4 h-4 mr-1" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
-                      <path stroke-linecap="round" stroke-linejoin="round" d="M12 4.5v15m7.5-7.5h-15" />
-                    </svg>
-                    Tambah ke Resep
-                  </button>
-                </div>
-              </div>
-            {:else}
-              <div>
-                <label class="label">Cari Obat</label>
-                <div class="relative">
-                  <svg class="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
-                    <path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-5.197-5.197m0 0A7.5 7.5 0 105.196 5.196a7.5 7.5 0 0010.607 10.607z" />
-                  </svg>
-                  <input type="text" class="input-field pl-10" placeholder="Ketik nama obat atau generic name..."
-                    value={drugSearch} oninput={handleDrugSearch} />
-                </div>
-                {#if drugResults.length > 0}
-                  <div class="mt-2 border border-gray-200 rounded-lg max-h-60 overflow-y-auto bg-white shadow-sm">
-                    {#each drugResults as drug}
-                      <button
-                        class="flex items-center justify-between w-full px-4 py-3 text-left hover:bg-gray-50 border-b border-gray-100 last:border-0"
-                        onclick={() => selectDrug(drug)}
-                      >
-                        <div>
-                          <span class="text-sm font-medium text-gray-900">{drug.name}</span>
-                          <span class="text-xs text-gray-500 ml-2">{drug.generic_name || ''}</span>
-                          <span class="text-xs text-gray-400 ml-2">| {drug.unit} | Stok: {drug.stock}</span>
-                        </div>
-                        <span class="text-sm font-medium text-emerald-700">{formatCurrency(drug.sell_price)}</span>
-                      </button>
-                    {/each}
-                  </div>
-                {/if}
-              </div>
+              {/if}
             {/if}
 
-            {#if prescriptionItems.length > 0}
+            {#if !isLockedByInpatient && prescriptionItems.length > 0}
               <div>
                 <h3 class="text-md font-semibold text-gray-900 mb-3">Item Resep</h3>
                 <div class="overflow-x-auto">
@@ -1537,32 +1634,34 @@
         <!-- TAB: TAGIHAN -->
         {:else if activeTab === 'tagihan'}
           <div class="space-y-6">
-            <div>
-              <label class="label">Cari Tarif / Tindakan</label>
-              <div class="relative">
-                <svg class="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
-                  <path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-5.197-5.197m0 0A7.5 7.5 0 105.196 5.196a7.5 7.5 0 0010.607 10.607z" />
-                </svg>
-                <input type="text" class="input-field pl-10" placeholder="Ketik nama tarif atau kategori..."
-                  value={tariffSearch} oninput={handleTariffSearch} />
-              </div>
-              {#if tariffResults.length > 0}
-                <div class="mt-2 border border-gray-200 rounded-lg max-h-60 overflow-y-auto bg-white shadow-sm">
-                  {#each tariffResults as tariff}
-                    <button
-                      class="flex items-center justify-between w-full px-4 py-3 text-left hover:bg-gray-50 border-b border-gray-100 last:border-0"
-                      onclick={() => addBill(tariff)}
-                    >
-                      <div>
-                        <span class="text-sm font-medium text-gray-900">{tariff.name}</span>
-                        <span class="badge badge-gray ml-2 text-[10px]">{tariff.category}</span>
-                      </div>
-                      <span class="text-sm font-medium text-emerald-700">{formatCurrency(tariff.price)}</span>
-                    </button>
-                  {/each}
+            {#if !isLockedByInpatient}
+              <div>
+                <label class="label">Cari Tarif / Tindakan</label>
+                <div class="relative">
+                  <svg class="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-5.197-5.197m0 0A7.5 7.5 0 105.196 5.196a7.5 7.5 0 0010.607 10.607z" />
+                  </svg>
+                  <input type="text" class="input-field pl-10" placeholder="Ketik nama tarif atau kategori..."
+                    value={tariffSearch} oninput={handleTariffSearch} />
                 </div>
-              {/if}
-            </div>
+                {#if tariffResults.length > 0}
+                  <div class="mt-2 border border-gray-200 rounded-lg max-h-60 overflow-y-auto bg-white shadow-sm">
+                    {#each tariffResults as tariff}
+                      <button
+                        class="flex items-center justify-between w-full px-4 py-3 text-left hover:bg-gray-50 border-b border-gray-100 last:border-0"
+                        onclick={() => addBill(tariff)}
+                      >
+                        <div>
+                          <span class="text-sm font-medium text-gray-900">{tariff.name}</span>
+                          <span class="badge badge-gray ml-2 text-[10px]">{tariff.category}</span>
+                        </div>
+                        <span class="text-sm font-medium text-emerald-700">{formatCurrency(tariff.price)}</span>
+                      </button>
+                    {/each}
+                  </div>
+                {/if}
+              </div>
+            {/if}
 
             <div>
               <div class="flex items-center justify-between mb-3">
@@ -1604,15 +1703,17 @@
                           <td class="table-cell text-right">{formatCurrency(bill.unit_price)}</td>
                           <td class="table-cell text-right font-semibold">{formatCurrency(bill.amount)}</td>
                           <td class="table-cell text-center">
-                            <button
-                              class="text-red-500 hover:text-red-700 p-1"
-                              onclick={() => removeBill(bill.id)}
-                              title="Hapus"
-                            >
-                              <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
-                                <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
-                              </svg>
-                            </button>
+                            {#if !isLockedByInpatient}
+                              <button
+                                class="text-red-500 hover:text-red-700 p-1"
+                                onclick={() => removeBill(bill.id)}
+                                title="Hapus"
+                              >
+                                <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                                  <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
+                                </svg>
+                              </button>
+                            {/if}
                           </td>
                         </tr>
                       {/each}
