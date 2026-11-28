@@ -290,7 +290,7 @@
               type="date"
               bind:value={filterDate}
               aria-label="Filter tanggal"
-              class="input-field w-44"
+              class="input-field w-full sm:w-44"
             />
             <button
               type="button"
@@ -551,7 +551,7 @@
             {/each}
           </select>
         </div>
-        <div class="grid grid-cols-2 gap-4">
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <div>
             <label class="label">Tipe Mutasi</label>
             <select bind:value={stockForm.change_type} class="select-field">
@@ -565,7 +565,7 @@
           </div>
         </div>
         {#if stockForm.change_type === 'in'}
-          <div class="grid grid-cols-2 gap-4">
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
               <label class="label">Sumber Anggaran</label>
               <select bind:value={stockForm.funding_source} class="select-field">
@@ -577,7 +577,7 @@
               <input type="text" bind:value={stockForm.batch_number} class="input-field" placeholder="Contoh: B2611A" />
             </div>
           </div>
-          <div class="grid grid-cols-2 gap-4">
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
               <label class="label">Tanggal Kadaluarsa</label>
               <input type="date" bind:value={stockForm.expiry_date} class="input-field" />
@@ -627,7 +627,7 @@
             {/each}
           </select>
         </div>
-        <div class="grid grid-cols-2 gap-4">
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <div>
             <label class="label">Sumber Anggaran</label>
             <select bind:value={catalogForm.funding_source} class="select-field">
@@ -639,11 +639,11 @@
             <input type="text" bind:value={catalogForm.batch_number} class="input-field" />
           </div>
         </div>
-        <div class="grid grid-cols-2 gap-4">
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <div><label class="label">Stok Awal</label><input type="number" min="0" bind:value={catalogForm.initial_stock} class="input-field" /></div>
           <div><label class="label">Min. Stok</label><input type="number" min="0" bind:value={catalogForm.min_stock} class="input-field" /></div>
         </div>
-        <div class="grid grid-cols-2 gap-4">
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <div><label class="label">Harga Beli</label><input type="number" min="0" bind:value={catalogForm.buy_price} class="input-field" /></div>
           <div><label class="label">Harga Jual</label><input type="number" min="0" bind:value={catalogForm.sell_price} class="input-field" /></div>
         </div>

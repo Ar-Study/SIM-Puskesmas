@@ -761,11 +761,15 @@
       <div class="flex flex-wrap items-center gap-2">
         {#if !superAdmin && currentProfile?.puskesmas}
           <button
+            type="button"
             onclick={() => copyApmLink(currentProfile.puskesmas)}
-            class="btn-secondary text-sm flex items-center gap-1.5"
-            title="Salin link APM publik khusus Puskesmas ini"
+            class="btn-secondary h-9 w-9 p-0"
+            title="Salin Link APM"
+            aria-label="Salin Link APM"
           >
-            Salin Link APM
+            <svg class="w-4 h-4 text-emerald-600" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M13.19 8.688a4.5 4.5 0 0 1 1.242 7.244l-4.5 4.5a4.5 4.5 0 0 1-6.364-6.364l1.757-1.757m13.35-.622 1.757-1.757a4.5 4.5 0 0 0-6.364-6.364l-4.5 4.5a4.5 4.5 0 0 0 1.242 7.244" />
+            </svg>
           </button>
         {/if}
         {#if superAdmin && !['puskesmas', 'diagnosis', 'katalog_obat', 'katalog_tarif'].includes(activeTab)}
@@ -787,9 +791,66 @@
     {#if feedbackMsg}
       <div class="p-4 bg-emerald-50 border border-emerald-200 rounded-xl flex items-center justify-between text-sm text-emerald-700">
         <span>{feedbackMsg}</span>
-        <button onclick={() => (feedbackMsg = '')} class="text-emerald-500 hover:text-emerald-700 font-bold">✕</button>
+        <button onclick={() => (feedbackMsg = '')} class="text-emerald-500 hover:text-emerald-700 font-bold" aria-label="Tutup pesan">✕</button>
       </div>
     {/if}
+
+    {#snippet rowActions(item, { canEdit = true, canDelete = true, extraCopy = false, onImport = null, importTitle = 'Aktifkan ke Puskesmas' } = {})}
+      <div class="inline-flex items-center gap-1">
+        {#if extraCopy}
+          <button
+            type="button"
+            onclick={() => copyApmLink(item)}
+            title="Salin Link APM"
+            aria-label="Salin Link APM"
+            class="inline-flex h-8 w-8 items-center justify-center rounded-lg text-emerald-600 hover:bg-emerald-50 hover:text-emerald-700 transition-colors"
+          >
+            <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.85">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M13.19 8.688a4.5 4.5 0 0 1 1.242 7.244l-4.5 4.5a4.5 4.5 0 0 1-6.364-6.364l1.757-1.757m13.35-.622 1.757-1.757a4.5 4.5 0 0 0-6.364-6.364l-4.5 4.5a4.5 4.5 0 0 0 1.242 7.244" />
+            </svg>
+          </button>
+        {/if}
+        {#if onImport}
+          <button
+            type="button"
+            onclick={onImport}
+            title={importTitle}
+            aria-label={importTitle}
+            class="inline-flex h-8 w-8 items-center justify-center rounded-lg text-emerald-600 hover:bg-emerald-50 hover:text-emerald-700 transition-colors"
+          >
+            <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M12 4.5v15m7.5-7.5h-15" />
+            </svg>
+          </button>
+        {/if}
+        {#if canEdit}
+          <button
+            type="button"
+            onclick={() => openEdit(item)}
+            title="Edit"
+            aria-label="Edit"
+            class="inline-flex h-8 w-8 items-center justify-center rounded-lg text-primary-600 hover:bg-primary-50 hover:text-primary-700 transition-colors"
+          >
+            <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.85">
+              <path stroke-linecap="round" stroke-linejoin="round" d="m16.862 4.487 1.687-1.688a1.875 1.875 0 1 1 2.652 2.652L10.582 16.07a4.5 4.5 0 0 1-1.897 1.13L6 18l.8-2.685a4.5 4.5 0 0 1 1.13-1.897l8.932-8.931Zm0 0L19.5 7.125M18 14v4.75A2.25 2.25 0 0 1 15.75 21H5.25A2.25 2.25 0 0 1 3 18.75V8.25A2.25 2.25 0 0 1 5.25 6H10" />
+            </svg>
+          </button>
+        {/if}
+        {#if canDelete}
+          <button
+            type="button"
+            onclick={() => deleteItem(item)}
+            title="Hapus"
+            aria-label="Hapus"
+            class="inline-flex h-8 w-8 items-center justify-center rounded-lg text-red-600 hover:bg-red-50 hover:text-red-700 transition-colors"
+          >
+            <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.85">
+              <path stroke-linecap="round" stroke-linejoin="round" d="m14.74 9-.346 9m-4.788 0L9.26 9m9.968-3.21c.342.052.682.107 1.022.166m-1.022-.165L18.16 19.673a2.25 2.25 0 0 1-2.244 2.077H8.084a2.25 2.25 0 0 1-2.244-2.077L4.772 5.79m14.456 0a48.108 48.108 0 0 0-3.478-.397m-12 .562c.34-.059.68-.114 1.022-.165m0 0a48.11 48.11 0 0 1 3.478-.397m7.5 0v-.916c0-1.18-.91-2.164-2.09-2.201a51.964 51.964 0 0 0-3.32 0c-1.18.037-2.09 1.022-2.09 2.201v.916m7.5 0a48.667 48.667 0 0 0-7.5 0" />
+            </svg>
+          </button>
+        {/if}
+      </div>
+    {/snippet}
 
     <div class="card">
       <div class="flex gap-2 mb-6 overflow-x-auto pb-2 border-b border-gray-200">
@@ -843,31 +904,88 @@
 
           <div class="flex flex-wrap items-center gap-2">
             {#if activeTab === 'obat'}
-              <button onclick={() => openCatalogImport()} class="btn-secondary">
-                + Ambil dari Katalog Global
+              <button
+                type="button"
+                onclick={() => openCatalogImport()}
+                class="btn-secondary h-9 w-9 p-0"
+                title="Ambil dari Katalog Global"
+                aria-label="Ambil dari Katalog Global"
+              >
+                <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M3 16.5v2.25A2.25 2.25 0 0 0 5.25 21h13.5A2.25 2.25 0 0 0 21 18.75V16.5M16.5 12 12 16.5m0 0L7.5 12m4.5 4.5V3" />
+                </svg>
               </button>
-              <button onclick={openAdd} class="btn-primary">
-                + Tambah Obat Lokal
+              <button
+                type="button"
+                onclick={openAdd}
+                class="btn-primary h-9 w-9 p-0"
+                title="Tambah Obat Lokal"
+                aria-label="Tambah Obat Lokal"
+              >
+                <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.2">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M12 4.5v15m7.5-7.5h-15" />
+                </svg>
               </button>
             {:else if activeTab === 'tarif'}
-              <button onclick={seedTariffsForCurrent} disabled={saving} class="btn-secondary">
-                Isi Tarif Standar
+              <button
+                type="button"
+                onclick={seedTariffsForCurrent}
+                disabled={saving}
+                class="btn-secondary h-9 w-9 p-0"
+                title="Isi Tarif Standar"
+                aria-label="Isi Tarif Standar"
+              >
+                <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.9">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M9.813 15.904 9 18.75l-.813-2.846a4.5 4.5 0 0 0-3.09-3.09L2.25 12l2.846-.813a4.5 4.5 0 0 0 3.09-3.09L9 5.25l.813 2.846a4.5 4.5 0 0 0 3.09 3.09L15.75 12l-2.846.813a4.5 4.5 0 0 0-3.09 3.09ZM18.259 8.715 18 9.75l-.259-1.035a3.375 3.375 0 0 0-2.455-2.456L14.25 6l1.036-.259a3.375 3.375 0 0 0 2.455-2.456L18 2.25l.259 1.035a3.375 3.375 0 0 0 2.456 2.456L21.75 6l-1.035.259a3.375 3.375 0 0 0-2.456 2.456Z" />
+                </svg>
               </button>
-              <button onclick={() => openTariffImport()} class="btn-secondary">
-                + Ambil dari Katalog Global
+              <button
+                type="button"
+                onclick={() => openTariffImport()}
+                class="btn-secondary h-9 w-9 p-0"
+                title="Ambil dari Katalog Global"
+                aria-label="Ambil dari Katalog Global"
+              >
+                <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M3 16.5v2.25A2.25 2.25 0 0 0 5.25 21h13.5A2.25 2.25 0 0 0 21 18.75V16.5M16.5 12 12 16.5m0 0L7.5 12m4.5 4.5V3" />
+                </svg>
               </button>
-              <button onclick={openAdd} class="btn-primary">
-                + Tambah Tarif Lokal
+              <button
+                type="button"
+                onclick={openAdd}
+                class="btn-primary h-9 w-9 p-0"
+                title="Tambah Tarif Lokal"
+                aria-label="Tambah Tarif Lokal"
+              >
+                <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.2">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M12 4.5v15m7.5-7.5h-15" />
+                </svg>
               </button>
             {:else if activeTab === 'katalog_obat' || activeTab === 'katalog_tarif'}
               {#if superAdmin}
-                <button onclick={openAdd} class="btn-primary">
-                  + Tambah {activeTab === 'katalog_obat' ? 'Katalog Obat' : 'Katalog Tarif'}
+                <button
+                  type="button"
+                  onclick={openAdd}
+                  class="btn-primary h-9 w-9 p-0"
+                  title="Tambah {activeTab === 'katalog_obat' ? 'Katalog Obat' : 'Katalog Tarif'}"
+                  aria-label="Tambah {activeTab === 'katalog_obat' ? 'Katalog Obat' : 'Katalog Tarif'}"
+                >
+                  <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.2">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M12 4.5v15m7.5-7.5h-15" />
+                  </svg>
                 </button>
               {/if}
             {:else if activeTab !== 'pasien'}
-              <button onclick={openAdd} class="btn-primary">
-                + Tambah {activeTab === 'puskesmas' ? 'Puskesmas' : activeTab === 'user' ? 'User / Akun' : 'Baru'}
+              <button
+                type="button"
+                onclick={openAdd}
+                class="btn-primary h-9 w-9 p-0"
+                title="Tambah {activeTab === 'puskesmas' ? 'Puskesmas' : activeTab === 'user' ? 'User / Akun' : 'Baru'}"
+                aria-label="Tambah {activeTab === 'puskesmas' ? 'Puskesmas' : activeTab === 'user' ? 'User / Akun' : 'Baru'}"
+              >
+                <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.2">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M12 4.5v15m7.5-7.5h-15" />
+                </svg>
               </button>
             {/if}
           </div>
@@ -910,12 +1028,8 @@
                         {pkm.is_active ? 'Aktif' : 'Nonaktif'}
                       </span>
                     </td>
-                    <td class="table-cell flex gap-2">
-                      <button onclick={() => copyApmLink(pkm)} class="text-sm text-emerald-600 hover:text-emerald-700 font-medium">Link APM</button>
-                      <button onclick={() => openEdit(pkm)} class="text-sm text-blue-600 hover:text-blue-700">Edit</button>
-                      {#if pkm.puskesmas_id !== 'PKM-DEFAULT'}
-                        <button onclick={() => deleteItem(pkm)} class="text-sm text-red-600 hover:text-red-700">Hapus</button>
-                      {/if}
+                    <td class="table-cell">
+                      {@render rowActions(pkm, { extraCopy: true, canDelete: pkm.puskesmas_id !== 'PKM-DEFAULT' })}
                     </td>
                   </tr>
                 {/each}
@@ -950,9 +1064,8 @@
                     <td class="table-cell font-mono text-xs">{c.kd_poli_bpjs || '-'}</td>
                     <td class="table-cell font-mono text-xs">{c.kode_antrean || '-'}</td>
                     <td class="table-cell">{c.is_active ? 'Aktif' : 'Nonaktif'}</td>
-                    <td class="table-cell flex gap-2">
-                      <button onclick={() => openEdit(c)} class="text-sm text-blue-600 hover:text-blue-700">Edit</button>
-                      <button onclick={() => deleteItem(c)} class="text-sm text-red-600 hover:text-red-700">Hapus</button>
+                    <td class="table-cell">
+                      {@render rowActions(c)}
                     </td>
                   </tr>
                 {/each}
@@ -983,9 +1096,8 @@
                     <td class="table-cell"><span class="badge badge-gray">{ROLES[e.role] || e.role}</span></td>
                     <td class="table-cell">{e.specialization || '-'}</td>
                     <td class="table-cell">{e.phone || '-'}</td>
-                    <td class="table-cell flex gap-2">
-                      <button onclick={() => openEdit(e)} class="text-sm text-blue-600 hover:text-blue-700">Edit</button>
-                      <button onclick={() => deleteItem(e)} class="text-sm text-red-600 hover:text-red-700">Hapus</button>
+                    <td class="table-cell">
+                      {@render rowActions(e)}
                     </td>
                   </tr>
                 {/each}
@@ -1062,9 +1174,8 @@
                         {d.is_active ? 'Aktif' : 'Nonaktif'}
                       </span>
                     </td>
-                    <td class="table-cell flex gap-2">
-                      <button onclick={() => openEdit(d)} class="text-sm text-blue-600 hover:text-blue-700">Edit</button>
-                      <button onclick={() => deleteItem(d)} class="text-sm text-red-600 hover:text-red-700">Hapus</button>
+                    <td class="table-cell">
+                      {@render rowActions(d)}
                     </td>
                   </tr>
                 {/each}
@@ -1110,17 +1221,13 @@
                         {cat.is_fornas ? 'Fornas' : 'Non-Fornas'}
                       </span>
                     </td>
-                    <td class="table-cell flex flex-wrap gap-2">
-                      <button
-                        onclick={() => openCatalogImport(cat)}
-                        class="text-sm font-medium text-emerald-600 hover:text-emerald-700"
-                      >
-                        + Aktifkan ke Puskesmas
-                      </button>
-                      {#if superAdmin}
-                        <button onclick={() => openEdit(cat)} class="text-sm text-blue-600 hover:text-blue-700">Edit</button>
-                        <button onclick={() => deleteItem(cat)} class="text-sm text-red-600 hover:text-red-700">Hapus</button>
-                      {/if}
+                    <td class="table-cell">
+                      {@render rowActions(cat, {
+                        onImport: () => openCatalogImport(cat),
+                        importTitle: 'Aktifkan ke Puskesmas',
+                        canEdit: superAdmin,
+                        canDelete: superAdmin
+                      })}
                     </td>
                   </tr>
                 {/each}
@@ -1158,9 +1265,8 @@
                     </td>
                     <td class="table-cell">{t.clinics?.name || 'Umum'}</td>
                     <td class="table-cell">Rp {t.price?.toLocaleString('id-ID')}</td>
-                    <td class="table-cell flex gap-2">
-                      <button onclick={() => openEdit(t)} class="text-sm text-blue-600 hover:text-blue-700">Edit</button>
-                      <button onclick={() => deleteItem(t)} class="text-sm text-red-600 hover:text-red-700">Hapus</button>
+                    <td class="table-cell">
+                      {@render rowActions(t)}
                     </td>
                   </tr>
                 {/each}
@@ -1200,17 +1306,13 @@
                     <td class="table-cell font-medium">{tc.name}</td>
                     <td class="table-cell text-xs text-gray-600">{tc.default_clinic_name || 'Umum'}</td>
                     <td class="table-cell font-medium">Rp {tc.default_price?.toLocaleString('id-ID')}</td>
-                    <td class="table-cell flex flex-wrap gap-2">
-                      <button
-                        onclick={() => openTariffImport(tc)}
-                        class="text-sm font-medium text-emerald-600 hover:text-emerald-700"
-                      >
-                        + Aktifkan ke Puskesmas
-                      </button>
-                      {#if superAdmin}
-                        <button onclick={() => openEdit(tc)} class="text-sm text-blue-600 hover:text-blue-700">Edit</button>
-                        <button onclick={() => deleteItem(tc)} class="text-sm text-red-600 hover:text-red-700">Hapus</button>
-                      {/if}
+                    <td class="table-cell">
+                      {@render rowActions(tc, {
+                        onImport: () => openTariffImport(tc),
+                        importTitle: 'Aktifkan ke Puskesmas',
+                        canEdit: superAdmin,
+                        canDelete: superAdmin
+                      })}
                     </td>
                   </tr>
                 {/each}
@@ -1235,11 +1337,8 @@
                     <td class="table-cell font-mono text-xs">{d.code}</td>
                     <td class="table-cell font-medium">{d.name}</td>
                     <td class="table-cell">{d.category || '-'}</td>
-                    <td class="table-cell flex gap-2">
-                      <button onclick={() => openEdit(d)} class="text-sm text-blue-600 hover:text-blue-700">Edit</button>
-                      {#if superAdmin}
-                        <button onclick={() => deleteItem(d)} class="text-sm text-red-600 hover:text-red-700">Hapus</button>
-                      {/if}
+                    <td class="table-cell">
+                      {@render rowActions(d, { canDelete: superAdmin })}
                     </td>
                   </tr>
                 {/each}
@@ -1284,7 +1383,7 @@
                     </td>
                     <td class="table-cell">
                       {#if superAdmin || u.role !== 'super_admin'}
-                        <button onclick={() => openEdit(u)} class="text-sm text-blue-600 hover:text-blue-700">Edit</button>
+                        {@render rowActions(u, { canDelete: false })}
                       {/if}
                     </td>
                   </tr>
@@ -1333,20 +1432,20 @@
         {/if}
 
         {#if activeTab === 'puskesmas'}
-          <div class="grid grid-cols-2 gap-4">
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div><label class="label">Kode Puskesmas</label><input type="text" bind:value={form.code} class="input-field" placeholder="Contoh: PKM-002" /></div>
             <div><label class="label">Nama Puskesmas *</label><input type="text" bind:value={form.name} class="input-field" placeholder="Puskesmas Melati" /></div>
           </div>
           <div><label class="label">Alamat</label><input type="text" bind:value={form.address} class="input-field" /></div>
-          <div class="grid grid-cols-2 gap-4">
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div><label class="label">Kecamatan</label><input type="text" bind:value={form.district} class="input-field" /></div>
             <div><label class="label">Kota / Kabupaten</label><input type="text" bind:value={form.city} class="input-field" /></div>
           </div>
-          <div class="grid grid-cols-2 gap-4">
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div><label class="label">Provinsi</label><input type="text" bind:value={form.province} class="input-field" /></div>
             <div><label class="label">Telepon</label><input type="text" bind:value={form.phone} class="input-field" /></div>
           </div>
-          <div class="grid grid-cols-2 gap-4">
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div><label class="label">Email Puskesmas</label><input type="email" bind:value={form.email} class="input-field" /></div>
             <div><label class="label">Kepala Puskesmas</label><input type="text" bind:value={form.head_of_puskesmas} class="input-field" /></div>
           </div>
@@ -1455,7 +1554,7 @@
         {:else if activeTab === 'obat'}
           <div><label class="label">Nama Obat</label><input type="text" bind:value={form.name} class="input-field" /></div>
           <div><label class="label">Nama Generik</label><input type="text" bind:value={form.generic_name} class="input-field" /></div>
-          <div class="grid grid-cols-2 gap-4">
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
               <label class="label">Kategori</label>
               <select bind:value={form.category} class="select-field">
@@ -1470,11 +1569,11 @@
             </div>
           </div>
           <div><label class="label">Satuan</label><input type="text" bind:value={form.unit} class="input-field" /></div>
-          <div class="grid grid-cols-2 gap-4">
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div><label class="label">Harga Beli</label><input type="number" bind:value={form.buy_price} class="input-field" /></div>
             <div><label class="label">Harga Jual</label><input type="number" bind:value={form.sell_price} class="input-field" /></div>
           </div>
-          <div class="grid grid-cols-2 gap-4">
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div><label class="label">Stok</label><input type="number" bind:value={form.stock} class="input-field" /></div>
             <div><label class="label">Min. Stok</label><input type="number" bind:value={form.min_stock} class="input-field" /></div>
           </div>
@@ -1488,12 +1587,12 @@
           {/if}
 
         {:else if activeTab === 'katalog_obat'}
-          <div class="grid grid-cols-2 gap-4">
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div><label class="label">Kode KFA (Opsional)</label><input type="text" bind:value={form.kfa_code} class="input-field" placeholder="Contoh: 93001234" /></div>
             <div><label class="label">Nama Obat *</label><input type="text" bind:value={form.name} class="input-field" placeholder="Paracetamol 500mg" /></div>
           </div>
           <div><label class="label">Nama Generik</label><input type="text" bind:value={form.generic_name} class="input-field" /></div>
-          <div class="grid grid-cols-2 gap-4">
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
               <label class="label">Kategori</label>
               <select bind:value={form.category} class="select-field">
@@ -1507,7 +1606,7 @@
               </select>
             </div>
           </div>
-          <div class="grid grid-cols-2 gap-4">
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div><label class="label">Kekuatan / Dosis</label><input type="text" bind:value={form.strength} class="input-field" placeholder="500mg" /></div>
             <div><label class="label">Satuan Dasar</label><input type="text" bind:value={form.unit} class="input-field" placeholder="tablet" /></div>
           </div>
@@ -1536,7 +1635,7 @@
           </div>
 
         {:else if activeTab === 'katalog_tarif'}
-          <div class="grid grid-cols-2 gap-4">
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div><label class="label">Kode Tarif (Opsional)</label><input type="text" bind:value={form.code} class="input-field" placeholder="TRF-022" /></div>
             <div>
               <label class="label">Kategori *</label>
@@ -1547,7 +1646,7 @@
           </div>
           <div><label class="label">Nama Tindakan / Tarif *</label><input type="text" bind:value={form.name} class="input-field" /></div>
           <div><label class="label">Deskripsi</label><input type="text" bind:value={form.description} class="input-field" /></div>
-          <div class="grid grid-cols-2 gap-4">
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div><label class="label">Tarif Standar (Rp)</label><input type="number" min="0" bind:value={form.default_price} class="input-field" /></div>
             <div><label class="label">Poli Default (Opsional)</label><input type="text" bind:value={form.default_clinic_name} class="input-field" placeholder="Contoh: Poli Gigi" /></div>
           </div>
@@ -1615,7 +1714,7 @@
           </select>
         </div>
 
-        <div class="grid grid-cols-2 gap-4">
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <div>
             <label class="label">Sumber Anggaran *</label>
             <select bind:value={importForm.funding_source} class="select-field">
@@ -1628,12 +1727,12 @@
           </div>
         </div>
 
-        <div class="grid grid-cols-2 gap-4">
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <div><label class="label">Stok Awal</label><input type="number" min="0" bind:value={importForm.initial_stock} class="input-field" /></div>
           <div><label class="label">Min. Stok</label><input type="number" min="0" bind:value={importForm.min_stock} class="input-field" /></div>
         </div>
 
-        <div class="grid grid-cols-2 gap-4">
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <div><label class="label">Harga Beli</label><input type="number" min="0" bind:value={importForm.buy_price} class="input-field" /></div>
           <div><label class="label">Harga Jual</label><input type="number" min="0" bind:value={importForm.sell_price} class="input-field" /></div>
         </div>
@@ -1687,7 +1786,7 @@
           </select>
         </div>
 
-        <div class="grid grid-cols-2 gap-4">
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <div>
             <label class="label">Harga di Puskesmas (Rp) *</label>
             <input type="number" min="0" bind:value={tariffImportForm.price} class="input-field" />

@@ -499,7 +499,7 @@
           <label class="label">Nama Kamar</label>
           <input type="text" class="input-field" placeholder="Contoh: Kamar Mawar" bind:value={roomForm.name} />
         </div>
-        <div class="grid grid-cols-2 gap-4">
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <div>
             <label class="label">Kelas</label>
             <select class="select-field" bind:value={roomForm.class}>

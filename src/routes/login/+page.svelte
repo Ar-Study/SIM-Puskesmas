@@ -169,11 +169,11 @@
     </div>
   </div>
 
-  <div class="w-full lg:w-1/2 flex items-center justify-center p-8 bg-gray-50">
+  <div class="w-full lg:w-1/2 flex items-center justify-center p-4 sm:p-8 bg-[#f9fafb]">
     <div class="w-full max-w-md">
-      <div class="lg:hidden text-center mb-8">
+      <div class="lg:hidden text-center mb-6 sm:mb-8">
         <div
-          class="w-16 h-16 mx-auto mb-4 bg-emerald-600 rounded-2xl flex items-center justify-center shadow-lg"
+          class="w-16 h-16 mx-auto mb-4 gradient-primary rounded-2xl flex items-center justify-center shadow-lg"
         >
           <svg
             class="w-10 h-10 text-white"
@@ -189,13 +189,13 @@
             />
           </svg>
         </div>
-        <h1 class="text-3xl font-bold text-gray-900">SMARTHEALTH</h1>
+        <h1 class="text-2xl sm:text-3xl font-bold text-gray-900">SMARTHEALTH</h1>
         <p class="text-sm text-gray-500 mt-1">
           Sistem Informasi Manajemen Puskesmas
         </p>
       </div>
 
-      <div class="bg-white rounded-2xl shadow-xl border border-gray-100 p-8">
+      <div class="bg-white rounded-2xl shadow-card border border-gray-200/80 p-6 sm:p-8">
         <div class="text-center mb-8">
           <h2 class="text-2xl font-bold text-gray-900">Selamat Datang</h2>
           <p class="text-gray-500 mt-2">Masuk ke akun Anda untuk melanjutkan</p>

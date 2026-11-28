@@ -208,7 +208,7 @@
           type="date"
           bind:value={filterDate}
           aria-label="Filter tanggal"
-          class="input-field w-44"
+          class="input-field w-full sm:w-44"
         />
         <button
           type="button"
