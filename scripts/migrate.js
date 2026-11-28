@@ -27,7 +27,8 @@ const MIGRATIONS = [
   '008_multi_tenant_puskesmas.sql',
   '009_seed_superadmin.sql',
   '010_public_apm_rpc.sql',
-  '011_unique_patient_nik.sql'
+  '011_unique_patient_nik.sql',
+  '012_hybrid_drug_catalog.sql'
 ];
 
 async function migrate() {

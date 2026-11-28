@@ -58,6 +58,21 @@ export const DRUG_CATEGORIES = [
   'Gastrointestinal', 'Oftalmologi', 'THT', 'Kontrasepsi', 'Lainnya'
 ];
 
+export const DRUG_FUNDING_SOURCES = [
+  { value: 'BLUD', label: 'BLUD' },
+  { value: 'APBD', label: 'APBD' },
+  { value: 'DAK', label: 'DAK' },
+  { value: 'DROPING', label: 'Droping Dinkes' },
+  { value: 'JKN', label: 'JKN / Kapitasi' },
+  { value: 'HIBAH', label: 'Hibah' },
+  { value: 'LAINNYA', label: 'Lainnya' }
+];
+
+export const DOSAGE_FORMS = [
+  'Tablet', 'Kaplet', 'Kapsul', 'Sirup', 'Suspensi',
+  'Botol', 'Injeksi', 'Salep/Krim', 'Tetes', 'Nebulizer', 'Sachet', 'Lainnya'
+];
+
 export const TARIFF_TYPES = [
   'Konsultasi', 'Tindakan', 'Laboratorium', 'Obat',
   'BMHP', 'Akomodasi', 'Visite Dokter', 'Lainnya'

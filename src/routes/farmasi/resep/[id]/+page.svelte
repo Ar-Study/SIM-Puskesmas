@@ -67,6 +67,25 @@
 
         await supabase.from('drugs').update({ stock: newStock }).eq('drug_id', item.drugs?.drug_id);
 
+        // FEFO batch deduction if batches exist
+        const { data: batches } = await supabase
+          .from('drug_batches')
+          .select('*')
+          .eq('drug_id', item.drugs?.drug_id)
+          .gt('qty_remaining', 0)
+          .order('expiry_date', { ascending: true, nullsFirst: false });
+
+        let remainingToDeduct = item.quantity;
+        for (const batch of batches || []) {
+          if (remainingToDeduct <= 0) break;
+          const take = Math.min(batch.qty_remaining, remainingToDeduct);
+          await supabase
+            .from('drug_batches')
+            .update({ qty_remaining: batch.qty_remaining - take })
+            .eq('batch_id', batch.batch_id);
+          remainingToDeduct -= take;
+        }
+
         await supabase.from('drug_stock_logs').insert({
           drug_id: item.drugs?.drug_id,
           change_type: 'out',

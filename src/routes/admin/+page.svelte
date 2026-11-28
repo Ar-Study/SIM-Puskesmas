@@ -10,7 +10,15 @@
     updateTenantUser,
     seedDefaultPuskesmasClinics
   } from '$lib/auth';
-  import { ROLES, PUSKESMAS_ROLES, DRUG_CATEGORIES, TARIFF_TYPES } from '$lib/utils/constants';
+  import {
+    ROLES,
+    PUSKESMAS_ROLES,
+    DRUG_CATEGORIES,
+    DRUG_FUNDING_SOURCES,
+    DOSAGE_FORMS,
+    TARIFF_TYPES
+  } from '$lib/utils/constants';
+  import { formatDate } from '$lib/utils/helpers';
 
   let currentProfile = $state(null);
   let authReady = $state(false);
@@ -29,11 +37,25 @@
   let employees = $state([]);
   let patients = $state([]);
   let drugs = $state([]);
+  let drugCatalogs = $state([]);
   let tariffs = $state([]);
   let diagnoses = $state([]);
   let profiles = $state([]);
 
   let form = $state({});
+  let showCatalogImportModal = $state(false);
+  let catalogSearch = $state('');
+  let importForm = $state({
+    catalog_id: '',
+    puskesmas_id: '',
+    buy_price: 0,
+    sell_price: 0,
+    initial_stock: 0,
+    min_stock: 10,
+    funding_source: 'BLUD',
+    batch_number: '',
+    expiry_date: ''
+  });
 
   const superAdmin = $derived(isSuperAdmin(currentProfile));
   const adminUser = $derived(isAdmin(currentProfile));
@@ -44,11 +66,34 @@
     { id: 'poli', label: 'Poli' },
     { id: 'dokter', label: 'Dokter/Staff' },
     { id: 'pasien', label: 'Pasien' },
-    { id: 'obat', label: 'Obat' },
+    { id: 'obat', label: 'Obat Puskesmas' },
+    { id: 'katalog_obat', label: 'Katalog Obat (Global)' },
     { id: 'tarif', label: 'Tarif' },
     { id: 'diagnosis', label: 'Diagnosis (Global)' },
     { id: 'user', label: 'User / Akun' }
   ]);
+
+  const filteredCatalogs = $derived(
+    drugCatalogs.filter((c) => {
+      if (!catalogSearch.trim()) return true;
+      const q = catalogSearch.trim().toLowerCase();
+      return (
+        c.name?.toLowerCase().includes(q) ||
+        c.generic_name?.toLowerCase().includes(q) ||
+        c.category?.toLowerCase().includes(q) ||
+        c.kfa_code?.toLowerCase().includes(q)
+      );
+    })
+  );
+
+  const activatedCatalogIds = $derived(
+    new Set(
+      drugs
+        .filter((d) => !superAdmin || !importForm.puskesmas_id || d.puskesmas_id === importForm.puskesmas_id)
+        .map((d) => d.catalog_id)
+        .filter(Boolean)
+    )
+  );
 
   const puskesmasMap = $derived(
     Object.fromEntries(puskesmasList.map((p) => [p.puskesmas_id, p.name]))
@@ -93,12 +138,13 @@
     loading = true;
     errorMsg = '';
     try {
-      const [pkmRes, cRes, eRes, pRes, dRes, tRes, dxRes, uRes] = await Promise.all([
+      const [pkmRes, cRes, eRes, pRes, dRes, dcRes, tRes, dxRes, uRes] = await Promise.all([
         supabase.from('puskesmas').select('*').order('name'),
         supabase.from('clinics').select('*').order('name'),
         supabase.from('employees').select('*').order('full_name'),
         supabase.from('patients').select('*').order('full_name').limit(100),
         supabase.from('drugs').select('*').order('name'),
+        supabase.from('drug_catalogs').select('*').order('name'),
         supabase.from('tariffs').select('*, clinics(name)').order('category'),
         supabase.from('diagnoses').select('*').order('code'),
         supabase.from('profiles').select('*').order('full_name')
@@ -109,6 +155,7 @@
       employees = eRes.data || [];
       patients = pRes.data || [];
       drugs = dRes.data || [];
+      drugCatalogs = dcRes.data || [];
       tariffs = tRes.data || [];
       diagnoses = dxRes.data || [];
       profiles = uRes.data || [];
@@ -204,7 +251,22 @@
           stock: 0,
           min_stock: 10,
           expiry_date: '',
-          manufacturer: ''
+          manufacturer: '',
+          funding_source: 'BLUD',
+          is_active: true
+        };
+      case 'katalog_obat':
+        return {
+          kfa_code: '',
+          name: '',
+          generic_name: '',
+          category: 'Lainnya',
+          dosage_form: 'Tablet',
+          strength: '',
+          unit: 'tablet',
+          manufacturer: '',
+          is_fornas: true,
+          is_active: true
         };
       case 'tarif':
         return {
@@ -242,11 +304,66 @@
     }
     if (tab === 'obat') {
       payload.expiry_date = payload.expiry_date || null;
+      payload.funding_source = payload.funding_source || 'BLUD';
     }
-    if (!superAdmin && tab !== 'diagnosis' && tab !== 'puskesmas') {
+    if (tab === 'katalog_obat') {
+      payload.kfa_code = payload.kfa_code?.trim() || null;
+      delete payload.puskesmas_id;
+    }
+    if (!superAdmin && tab !== 'diagnosis' && tab !== 'puskesmas' && tab !== 'katalog_obat') {
       payload.puskesmas_id = currentProfile?.puskesmas_id;
     }
     return payload;
+  }
+
+  function openCatalogImport(catalogItem = null) {
+    errorMsg = '';
+    catalogSearch = '';
+    importForm = {
+      catalog_id: catalogItem?.catalog_id || '',
+      puskesmas_id: getDefaultPuskesmasId(),
+      buy_price: 0,
+      sell_price: 0,
+      initial_stock: 0,
+      min_stock: 10,
+      funding_source: 'BLUD',
+      batch_number: '',
+      expiry_date: ''
+    };
+    showCatalogImportModal = true;
+  }
+
+  async function submitCatalogImport() {
+    if (!importForm.catalog_id) {
+      errorMsg = 'Pilih obat dari katalog global terlebih dahulu';
+      return;
+    }
+    saving = true;
+    errorMsg = '';
+    feedbackMsg = '';
+    try {
+      const { error } = await supabase.rpc('activate_catalog_drug', {
+        p_catalog_id: importForm.catalog_id,
+        p_buy_price: Number(importForm.buy_price) || 0,
+        p_sell_price: Number(importForm.sell_price) || 0,
+        p_initial_stock: parseInt(importForm.initial_stock || 0, 10),
+        p_min_stock: parseInt(importForm.min_stock || 10, 10),
+        p_funding_source: importForm.funding_source || 'BLUD',
+        p_expiry_date: importForm.expiry_date || null,
+        p_batch_number: importForm.batch_number?.trim() || null,
+        p_puskesmas_id: superAdmin ? importForm.puskesmas_id : null
+      });
+      if (error) throw error;
+      showCatalogImportModal = false;
+      const cat = drugCatalogs.find((c) => c.catalog_id === importForm.catalog_id);
+      feedbackMsg = `Obat "${cat?.name || importForm.catalog_id}" berhasil diaktifkan ke Puskesmas.`;
+      await loadData();
+    } catch (e) {
+      console.error('Gagal mengaktifkan obat katalog:', e);
+      errorMsg = e.message || 'Gagal mengaktifkan obat dari katalog';
+    } finally {
+      saving = false;
+    }
   }
 
   async function saveItem() {
@@ -372,11 +489,13 @@
             ? 'employees'
             : activeTab === 'obat'
               ? 'drugs'
-              : activeTab === 'tarif'
-                ? 'tariffs'
-                : activeTab === 'diagnosis'
-                  ? 'diagnoses'
-                  : null;
+              : activeTab === 'katalog_obat'
+                ? 'drug_catalogs'
+                : activeTab === 'tarif'
+                  ? 'tariffs'
+                  : activeTab === 'diagnosis'
+                    ? 'diagnoses'
+                    : null;
 
       if (!table) return;
 
@@ -391,11 +510,13 @@
               ? 'employee_id'
               : activeTab === 'obat'
                 ? 'drug_id'
-                : activeTab === 'tarif'
-                  ? 'tariff_id'
-                  : activeTab === 'diagnosis'
-                    ? 'diagnosis_id'
-                    : 'id';
+                : activeTab === 'katalog_obat'
+                  ? 'catalog_id'
+                  : activeTab === 'tarif'
+                    ? 'tariff_id'
+                    : activeTab === 'diagnosis'
+                      ? 'diagnosis_id'
+                      : 'id';
         result = await supabase.from(table).update(payload).eq(idField, editItem[idField]);
       } else {
         result = await supabase.from(table).insert(payload);
@@ -425,11 +546,13 @@
               ? 'employees'
               : activeTab === 'obat'
                 ? 'drugs'
-                : activeTab === 'tarif'
-                  ? 'tariffs'
-                  : activeTab === 'diagnosis'
-                    ? 'diagnoses'
-                    : null;
+                : activeTab === 'katalog_obat'
+                  ? 'drug_catalogs'
+                  : activeTab === 'tarif'
+                    ? 'tariffs'
+                    : activeTab === 'diagnosis'
+                      ? 'diagnoses'
+                      : null;
       const idField =
         activeTab === 'puskesmas'
           ? 'puskesmas_id'
@@ -439,11 +562,13 @@
               ? 'employee_id'
               : activeTab === 'obat'
                 ? 'drug_id'
-                : activeTab === 'tarif'
-                  ? 'tariff_id'
-                  : activeTab === 'diagnosis'
-                    ? 'diagnosis_id'
-                    : 'id';
+                : activeTab === 'katalog_obat'
+                  ? 'catalog_id'
+                  : activeTab === 'tarif'
+                    ? 'tariff_id'
+                    : activeTab === 'diagnosis'
+                      ? 'diagnosis_id'
+                      : 'id';
 
       const { error } = await supabase.from(table).delete().eq(idField, item[idField]);
       if (error) throw error;
@@ -508,7 +633,7 @@
             Salin Link APM
           </button>
         {/if}
-        {#if superAdmin && activeTab !== 'puskesmas' && activeTab !== 'diagnosis'}
+        {#if superAdmin && activeTab !== 'puskesmas' && activeTab !== 'diagnosis' && activeTab !== 'katalog_obat'}
           <label for="pkm-filter" class="text-xs font-medium text-gray-500 whitespace-nowrap">Filter Puskesmas:</label>
           <select
             id="pkm-filter"
@@ -554,6 +679,14 @@
               <span class="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-medium bg-blue-50 text-blue-700 border border-blue-200">
                 Data Global (ICD-10) — dipakai bersama oleh seluruh Puskesmas
               </span>
+            {:else if activeTab === 'katalog_obat'}
+              <span class="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-medium bg-blue-50 text-blue-700 border border-blue-200">
+                Katalog Obat Global (DOEN/Fornas/KFA) — referensi standar untuk disalin ke inventori Puskesmas
+              </span>
+            {:else if activeTab === 'obat'}
+              <span class="text-xs text-gray-500">
+                Stok, sumber dana (APBD/DAK/BLUD), kadaluarsa, dan status obat terisolasi per Puskesmas.
+              </span>
             {:else if activeTab === 'user'}
               <span class="text-xs text-gray-500">
                 {#if superAdmin}
@@ -565,11 +698,26 @@
             {/if}
           </div>
 
-          {#if activeTab !== 'pasien'}
-            <button onclick={openAdd} class="btn-primary">
-              + Tambah {activeTab === 'puskesmas' ? 'Puskesmas' : activeTab === 'user' ? 'User / Akun' : 'Baru'}
-            </button>
-          {/if}
+          <div class="flex flex-wrap items-center gap-2">
+            {#if activeTab === 'obat'}
+              <button onclick={() => openCatalogImport()} class="btn-secondary">
+                + Ambil dari Katalog Global
+              </button>
+              <button onclick={openAdd} class="btn-primary">
+                + Tambah Obat Lokal
+              </button>
+            {:else if activeTab === 'katalog_obat'}
+              {#if superAdmin}
+                <button onclick={openAdd} class="btn-primary">
+                  + Tambah Katalog Obat
+                </button>
+              {/if}
+            {:else if activeTab !== 'pasien'}
+              <button onclick={openAdd} class="btn-primary">
+                + Tambah {activeTab === 'puskesmas' ? 'Puskesmas' : activeTab === 'user' ? 'User / Akun' : 'Baru'}
+              </button>
+            {/if}
+          </div>
         </div>
 
         {#if activeTab === 'puskesmas' && superAdmin}
@@ -727,10 +875,12 @@
                 <tr>
                   {#if superAdmin}<th class="table-header px-4 py-3 text-left">Puskesmas</th>{/if}
                   <th class="table-header px-4 py-3 text-left">Nama Obat</th>
-                  <th class="table-header px-4 py-3 text-left">Generik</th>
+                  <th class="table-header px-4 py-3 text-left">Sumber</th>
                   <th class="table-header px-4 py-3 text-left">Kategori</th>
                   <th class="table-header px-4 py-3 text-left">Stok</th>
+                  <th class="table-header px-4 py-3 text-left">Kadaluarsa</th>
                   <th class="table-header px-4 py-3 text-left">Harga Jual</th>
+                  <th class="table-header px-4 py-3 text-left">Status</th>
                   <th class="table-header px-4 py-3 text-left">Aksi</th>
                 </tr>
               </thead>
@@ -738,14 +888,86 @@
                 {#each filteredDrugs as d}
                   <tr class="hover:bg-gray-50">
                     {#if superAdmin}<td class="table-cell text-xs text-emerald-700 font-medium">{getPuskesmasName(d.puskesmas_id)}</td>{/if}
-                    <td class="table-cell font-medium">{d.name}</td>
-                    <td class="table-cell text-gray-500">{d.generic_name || '-'}</td>
+                    <td class="table-cell">
+                      <div class="font-medium text-gray-900">{d.name}</div>
+                      <div class="text-xs text-gray-400 flex items-center gap-1.5 mt-0.5">
+                        <span>{d.generic_name || '-'}</span>
+                        {#if d.catalog_id}
+                          <span class="px-1.5 py-0.2 rounded bg-blue-50 text-blue-700 text-[10px] font-medium border border-blue-200">Katalog</span>
+                        {:else}
+                          <span class="px-1.5 py-0.2 rounded bg-gray-100 text-gray-600 text-[10px] font-medium">Lokal</span>
+                        {/if}
+                      </div>
+                    </td>
+                    <td class="table-cell"><span class="badge badge-info">{d.funding_source || 'BLUD'}</span></td>
                     <td class="table-cell"><span class="badge badge-gray">{d.category || '-'}</span></td>
-                    <td class="table-cell">{d.stock} {d.unit}</td>
+                    <td class="table-cell font-medium">{d.stock} {d.unit}</td>
+                    <td class="table-cell text-xs text-gray-500">{d.expiry_date ? formatDate(d.expiry_date) : '-'}</td>
                     <td class="table-cell">Rp {d.sell_price?.toLocaleString('id-ID')}</td>
+                    <td class="table-cell">
+                      <span class="badge {d.is_active ? 'badge-success' : 'badge-gray'}">
+                        {d.is_active ? 'Aktif' : 'Nonaktif'}
+                      </span>
+                    </td>
                     <td class="table-cell flex gap-2">
                       <button onclick={() => openEdit(d)} class="text-sm text-blue-600 hover:text-blue-700">Edit</button>
                       <button onclick={() => deleteItem(d)} class="text-sm text-red-600 hover:text-red-700">Hapus</button>
+                    </td>
+                  </tr>
+                {/each}
+              </tbody>
+            </table>
+          </div>
+
+        {:else if activeTab === 'katalog_obat'}
+          <div class="mb-4">
+            <input
+              type="text"
+              bind:value={catalogSearch}
+              placeholder="Cari nama obat, generik, kategori, atau kode KFA di katalog global..."
+              class="input-field max-w-md"
+            />
+          </div>
+          <div class="overflow-x-auto">
+            <table class="w-full">
+              <thead>
+                <tr>
+                  <th class="table-header px-4 py-3 text-left">Kode / KFA</th>
+                  <th class="table-header px-4 py-3 text-left">Nama Obat</th>
+                  <th class="table-header px-4 py-3 text-left">Generik</th>
+                  <th class="table-header px-4 py-3 text-left">Sediaan / Satuan</th>
+                  <th class="table-header px-4 py-3 text-left">Kategori</th>
+                  <th class="table-header px-4 py-3 text-left">Fornas</th>
+                  <th class="table-header px-4 py-3 text-left">Aksi</th>
+                </tr>
+              </thead>
+              <tbody class="divide-y divide-gray-100">
+                {#each filteredCatalogs as cat}
+                  <tr class="hover:bg-gray-50">
+                    <td class="table-cell font-mono text-xs text-gray-600">
+                      <div>{cat.kfa_code || '-'}</div>
+                      <div class="text-[10px] text-gray-400">{cat.catalog_id}</div>
+                    </td>
+                    <td class="table-cell font-medium">{cat.name}</td>
+                    <td class="table-cell text-gray-500">{cat.generic_name || '-'}</td>
+                    <td class="table-cell text-xs">{cat.dosage_form || '-'} / {cat.unit}</td>
+                    <td class="table-cell"><span class="badge badge-gray">{cat.category || '-'}</span></td>
+                    <td class="table-cell">
+                      <span class="badge {cat.is_fornas ? 'badge-success' : 'badge-gray'}">
+                        {cat.is_fornas ? 'Fornas' : 'Non-Fornas'}
+                      </span>
+                    </td>
+                    <td class="table-cell flex flex-wrap gap-2">
+                      <button
+                        onclick={() => openCatalogImport(cat)}
+                        class="text-sm font-medium text-emerald-600 hover:text-emerald-700"
+                      >
+                        + Aktifkan ke Puskesmas
+                      </button>
+                      {#if superAdmin}
+                        <button onclick={() => openEdit(cat)} class="text-sm text-blue-600 hover:text-blue-700">Edit</button>
+                        <button onclick={() => deleteItem(cat)} class="text-sm text-red-600 hover:text-red-700">Hapus</button>
+                      {/if}
                     </td>
                   </tr>
                 {/each}
@@ -1021,11 +1243,19 @@
         {:else if activeTab === 'obat'}
           <div><label class="label">Nama Obat</label><input type="text" bind:value={form.name} class="input-field" /></div>
           <div><label class="label">Nama Generik</label><input type="text" bind:value={form.generic_name} class="input-field" /></div>
-          <div>
-            <label class="label">Kategori</label>
-            <select bind:value={form.category} class="select-field">
-              {#each DRUG_CATEGORIES as c}<option value={c}>{c}</option>{/each}
-            </select>
+          <div class="grid grid-cols-2 gap-4">
+            <div>
+              <label class="label">Kategori</label>
+              <select bind:value={form.category} class="select-field">
+                {#each DRUG_CATEGORIES as c}<option value={c}>{c}</option>{/each}
+              </select>
+            </div>
+            <div>
+              <label class="label">Sumber Anggaran</label>
+              <select bind:value={form.funding_source} class="select-field">
+                {#each DRUG_FUNDING_SOURCES as fs}<option value={fs.value}>{fs.label}</option>{/each}
+              </select>
+            </div>
           </div>
           <div><label class="label">Satuan</label><input type="text" bind:value={form.unit} class="input-field" /></div>
           <div class="grid grid-cols-2 gap-4">
@@ -1038,6 +1268,42 @@
           </div>
           <div><label class="label">Tanggal Kadaluarsa</label><input type="date" bind:value={form.expiry_date} class="input-field" /></div>
           <div><label class="label">Produsen</label><input type="text" bind:value={form.manufacturer} class="input-field" /></div>
+          {#if modalMode === 'edit'}
+            <label class="flex items-center gap-2 text-sm text-gray-700 pt-1">
+              <input type="checkbox" bind:checked={form.is_active} class="rounded border-gray-300 text-emerald-600 focus:ring-emerald-500" />
+              Obat Aktif di Puskesmas Ini
+            </label>
+          {/if}
+
+        {:else if activeTab === 'katalog_obat'}
+          <div class="grid grid-cols-2 gap-4">
+            <div><label class="label">Kode KFA (Opsional)</label><input type="text" bind:value={form.kfa_code} class="input-field" placeholder="Contoh: 93001234" /></div>
+            <div><label class="label">Nama Obat *</label><input type="text" bind:value={form.name} class="input-field" placeholder="Paracetamol 500mg" /></div>
+          </div>
+          <div><label class="label">Nama Generik</label><input type="text" bind:value={form.generic_name} class="input-field" /></div>
+          <div class="grid grid-cols-2 gap-4">
+            <div>
+              <label class="label">Kategori</label>
+              <select bind:value={form.category} class="select-field">
+                {#each DRUG_CATEGORIES as c}<option value={c}>{c}</option>{/each}
+              </select>
+            </div>
+            <div>
+              <label class="label">Bentuk Sediaan</label>
+              <select bind:value={form.dosage_form} class="select-field">
+                {#each DOSAGE_FORMS as df}<option value={df}>{df}</option>{/each}
+              </select>
+            </div>
+          </div>
+          <div class="grid grid-cols-2 gap-4">
+            <div><label class="label">Kekuatan / Dosis</label><input type="text" bind:value={form.strength} class="input-field" placeholder="500mg" /></div>
+            <div><label class="label">Satuan Dasar</label><input type="text" bind:value={form.unit} class="input-field" placeholder="tablet" /></div>
+          </div>
+          <div><label class="label">Produsen Standar</label><input type="text" bind:value={form.manufacturer} class="input-field" /></div>
+          <label class="flex items-center gap-2 text-sm text-gray-700 pt-1">
+            <input type="checkbox" bind:checked={form.is_fornas} class="rounded border-gray-300 text-emerald-600 focus:ring-emerald-500" />
+            Masuk Formularium Nasional (Fornas) / DOEN
+          </label>
 
         {:else if activeTab === 'tarif'}
           <div>
@@ -1069,6 +1335,87 @@
         <button onclick={() => (showModal = false)} class="btn-secondary">Batal</button>
         <button onclick={saveItem} disabled={saving} class="btn-primary">
           {saving ? 'Menyimpan...' : 'Simpan'}
+        </button>
+      </div>
+    </div>
+  </div>
+{/if}
+
+{#if showCatalogImportModal}
+  <div class="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4" onclick={() => (showCatalogImportModal = false)}>
+    <div class="bg-white rounded-2xl shadow-xl max-w-lg w-full max-h-[90vh] overflow-y-auto" onclick={(e) => e.stopPropagation()}>
+      <div class="p-6 border-b border-gray-200">
+        <div class="flex items-center justify-between">
+          <div>
+            <h3 class="text-lg font-bold text-gray-900">Aktifkan Obat dari Katalog Global</h3>
+            <p class="text-xs text-gray-500 mt-0.5">Menyalin referensi global ke stok operasional Puskesmas</p>
+          </div>
+          <button onclick={() => (showCatalogImportModal = false)} class="p-2 rounded-lg hover:bg-gray-100" aria-label="Tutup">
+            <svg class="w-5 h-5 text-gray-500" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
+            </svg>
+          </button>
+        </div>
+      </div>
+
+      <div class="p-6 space-y-4">
+        {#if errorMsg}
+          <div class="p-3 bg-red-50 border border-red-200 rounded-lg text-sm text-red-600">{errorMsg}</div>
+        {/if}
+
+        {#if superAdmin}
+          <div>
+            <label class="label">Puskesmas Tujuan *</label>
+            <select bind:value={importForm.puskesmas_id} class="select-field">
+              {#each puskesmasList as pkm}
+                <option value={pkm.puskesmas_id}>{pkm.name}</option>
+              {/each}
+            </select>
+          </div>
+        {/if}
+
+        <div>
+          <label class="label">Pilih Obat dari Katalog Global *</label>
+          <select bind:value={importForm.catalog_id} class="select-field">
+            <option value="">-- Pilih Obat Katalog --</option>
+            {#each drugCatalogs as cat}
+              <option value={cat.catalog_id}>
+                {cat.name} ({cat.unit}) {activatedCatalogIds.has(cat.catalog_id) ? '✓ Sudah ada (tambah stok)' : ''}
+              </option>
+            {/each}
+          </select>
+        </div>
+
+        <div class="grid grid-cols-2 gap-4">
+          <div>
+            <label class="label">Sumber Anggaran *</label>
+            <select bind:value={importForm.funding_source} class="select-field">
+              {#each DRUG_FUNDING_SOURCES as fs}<option value={fs.value}>{fs.label}</option>{/each}
+            </select>
+          </div>
+          <div>
+            <label class="label">No. Batch Awal</label>
+            <input type="text" bind:value={importForm.batch_number} class="input-field" placeholder="Contoh: B2611A" />
+          </div>
+        </div>
+
+        <div class="grid grid-cols-2 gap-4">
+          <div><label class="label">Stok Awal</label><input type="number" min="0" bind:value={importForm.initial_stock} class="input-field" /></div>
+          <div><label class="label">Min. Stok</label><input type="number" min="0" bind:value={importForm.min_stock} class="input-field" /></div>
+        </div>
+
+        <div class="grid grid-cols-2 gap-4">
+          <div><label class="label">Harga Beli</label><input type="number" min="0" bind:value={importForm.buy_price} class="input-field" /></div>
+          <div><label class="label">Harga Jual</label><input type="number" min="0" bind:value={importForm.sell_price} class="input-field" /></div>
+        </div>
+
+        <div><label class="label">Tanggal Kadaluarsa</label><input type="date" bind:value={importForm.expiry_date} class="input-field" /></div>
+      </div>
+
+      <div class="p-6 border-t border-gray-200 flex justify-end gap-3">
+        <button onclick={() => (showCatalogImportModal = false)} class="btn-secondary">Batal</button>
+        <button onclick={submitCatalogImport} disabled={saving} class="btn-primary">
+          {saving ? 'Menyimpan...' : 'Aktifkan ke Puskesmas'}
         </button>
       </div>
     </div>
