@@ -5,6 +5,7 @@
   import { supabase } from '$lib/supabase';
   import { formatDate } from '$lib/utils/helpers';
   import { STATUS_PEMBAYARAN, STATUS_PERIKSA } from '$lib/utils/constants';
+  import QueueBadge from '$lib/components/QueueBadge.svelte';
 
   function getLocalDateString(date = new Date()) {
     const y = date.getFullYear();
@@ -108,7 +109,7 @@
             id="search"
             type="text"
             bind:value={searchQuery}
-            placeholder="Cari ID Rawat Jalan (vst-...), NIK, No RM, atau nama..."
+            placeholder="Cari ID Rawat Jalan (vst-...), No Antrian, NIK, No RM, atau nama..."
             class="input-field pl-10 font-mono text-sm"
           />
         </div>
@@ -164,6 +165,7 @@
           <thead>
             <tr>
               <th class="table-header px-4 py-3 text-left">ID Rawat Jalan</th>
+              <th class="table-header px-4 py-3 text-left">No. Antrian</th>
               <th class="table-header px-4 py-3 text-left">No RM</th>
               <th class="table-header px-4 py-3 text-left">Nama Pasien</th>
               <th class="table-header px-4 py-3 text-left">Poli / Unit</th>
@@ -182,6 +184,9 @@
                   <span class="font-mono text-xs font-semibold px-2 py-0.5 rounded bg-slate-100 text-slate-800 border border-slate-200">
                     {visit.visit_id}
                   </span>
+                </td>
+                <td class="table-cell">
+                  <QueueBadge queueNumber={visit.queue_number} />
                 </td>
                 <td class="table-cell font-mono text-xs">{visit.patients?.no_rm || '-'}</td>
                 <td class="table-cell font-medium">{visit.patients?.full_name || '-'}</td>

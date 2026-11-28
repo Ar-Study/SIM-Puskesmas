@@ -51,6 +51,16 @@ export function generateQueueNumber(seq, prefix = 'A') {
   return `${prefix}${y}${m}${day}${String(seq).padStart(3, '0')}`;
 }
 
+export function splitQueueNumber(queueNumber) {
+  if (!queueNumber) return { prefix: '', shortNumber: '-' };
+  const q = String(queueNumber).trim();
+  if (q.length <= 3) return { prefix: '', shortNumber: q };
+  return {
+    prefix: q.slice(0, -3),
+    shortNumber: q.slice(-3)
+  };
+}
+
 export function calculateAge(dateOfBirth) {
   if (!dateOfBirth) return '-';
   const today = new Date();

@@ -6,6 +6,7 @@
   import { supabase } from '$lib/supabase';
   import { getCurrentUser, logAudit } from '$lib/auth';
   import { formatDate, formatDateTime, formatCurrency, calculateAge, debounce } from '$lib/utils/helpers';
+  import QueueBadge from '$lib/components/QueueBadge.svelte';
 
   let visitId = $derived(page.params.visitId);
 
@@ -837,7 +838,7 @@
             </span>
           </div>
           <div>
-            <div class="flex items-center gap-2">
+            <div class="flex items-center gap-2 flex-wrap">
               <h1 class="text-xl font-bold text-gray-900">{patient?.full_name || '-'}</h1>
               <button
                 type="button"
@@ -854,6 +855,9 @@
                   </svg>
                 {/if}
               </button>
+              {#if visit?.queue_number}
+                <QueueBadge queueNumber={visit.queue_number} />
+              {/if}
             </div>
             <div class="flex flex-wrap items-center gap-x-4 gap-y-1 mt-1 text-sm text-gray-500">
               <span class="flex items-center gap-1">

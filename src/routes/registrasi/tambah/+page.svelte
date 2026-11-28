@@ -13,8 +13,74 @@
   let searchQuery = $state('');
   let searchType = $state('nik');
   let patientFound = $state(null);
+  let duplicatePatient = $state(null);
   let isNewPatient = $state(true);
   let searching = $state(false);
+
+  function getLocalDateString(date = new Date()) {
+    const y = date.getFullYear();
+    const m = String(date.getMonth() + 1).padStart(2, '0');
+    const d = String(date.getDate()).padStart(2, '0');
+    return `${y}-${m}-${d}`;
+  }
+
+  function applyExistingPatient(existing) {
+    patientFound = existing;
+    duplicatePatient = null;
+    isNewPatient = false;
+    form.full_name = existing.full_name;
+    form.gender = existing.gender;
+    form.date_of_birth = existing.date_of_birth;
+    form.nik = existing.nik || '';
+    form.phone = existing.phone || '';
+    form.address = existing.address || '';
+    form.rt = existing.rt || '';
+    form.rw = existing.rw || '';
+    form.village = existing.village || '';
+    form.district = existing.district || '';
+    form.city = existing.city || '';
+    form.province = existing.province || '';
+    form.blood_type = existing.blood_type || '';
+    form.religion = existing.religion || '';
+    form.marital_status = existing.marital_status || '';
+    form.occupation = existing.occupation || '';
+    form.emergency_contact_name = existing.emergency_contact_name || '';
+    form.emergency_contact_phone = existing.emergency_contact_phone || '';
+    form.insurance_number = existing.insurance_number || '';
+    form.payor_id = existing.payor_id || '';
+    success = `Pasien ditemukan: ${existing.full_name} (${existing.no_rm})`;
+    error = '';
+  }
+
+  async function findPatientByNik(nikValue) {
+    const cleanNik = nikValue?.trim();
+    if (!cleanNik) return null;
+    const { data, error: err } = await supabase
+      .from('patients')
+      .select('*')
+      .eq('nik', cleanNik)
+      .limit(1)
+      .maybeSingle();
+    if (err) throw err;
+    return data || null;
+  }
+
+  async function checkExistingNik() {
+    if (!isNewPatient) {
+      duplicatePatient = null;
+      return;
+    }
+    const cleanNik = form.nik?.trim();
+    if (!cleanNik) {
+      duplicatePatient = null;
+      return;
+    }
+    try {
+      duplicatePatient = await findPatientByNik(cleanNik);
+    } catch (e) {
+      console.warn('Cek NIK gagal:', e);
+    }
+  }
 
    let clinics = $state([]);
   let doctors = $state([]);
@@ -71,32 +137,10 @@
       if (err) throw err;
 
       if (data && data.length > 0) {
-        patientFound = data[0];
-        isNewPatient = false;
-        form.full_name = patientFound.full_name;
-        form.gender = patientFound.gender;
-        form.date_of_birth = patientFound.date_of_birth;
-        form.nik = patientFound.nik || '';
-        form.phone = patientFound.phone || '';
-        form.address = patientFound.address || '';
-        form.rt = patientFound.rt || '';
-        form.rw = patientFound.rw || '';
-        form.village = patientFound.village || '';
-        form.district = patientFound.district || '';
-        form.city = patientFound.city || '';
-        form.province = patientFound.province || '';
-        form.blood_type = patientFound.blood_type || '';
-        form.religion = patientFound.religion || '';
-        form.marital_status = patientFound.marital_status || '';
-        form.occupation = patientFound.occupation || '';
-        form.emergency_contact_name = patientFound.emergency_contact_name || '';
-        form.emergency_contact_phone = patientFound.emergency_contact_phone || '';
-        form.insurance_number = patientFound.insurance_number || '';
-        form.payor_id = patientFound.payor_id || '';
-        success = `Pasien ditemukan: ${patientFound.full_name} (${patientFound.no_rm})`;
-        error = '';
+        applyExistingPatient(data[0]);
       } else {
         patientFound = null;
+        duplicatePatient = null;
         isNewPatient = true;
         form = {
           full_name: '', gender: 'L', date_of_birth: '', nik: searchType === 'nik' ? searchQuery.trim() : '',
@@ -120,6 +164,7 @@
   function resetSearch() {
     searchQuery = '';
     patientFound = null;
+    duplicatePatient = null;
     isNewPatient = true;
     success = '';
     error = '';
@@ -169,20 +214,38 @@
         if (!form.full_name) throw new Error('Nama pasien harus diisi');
         if (!form.date_of_birth) throw new Error('Tanggal lahir harus diisi');
 
-        const { count: patientCount } = await supabase
-          .from('patients')
-          .select('patient_id', { count: 'exact', head: true });
+        const cleanNik = form.nik?.trim() || null;
+        if (cleanNik) {
+          const existingByNik = await findPatientByNik(cleanNik);
+          if (existingByNik) {
+            duplicatePatient = existingByNik;
+            throw new Error(
+              `Pasien dengan NIK ${cleanNik} sudah terdaftar (${existingByNik.no_rm} - ${existingByNik.full_name}). Klik "Gunakan Data Pasien Ini" agar data tidak terduplikasi.`
+            );
+          }
+        }
 
-        noRm = 'RM' + String((patientCount || 0) + 1).padStart(5, '0');
+        const { data: latestPatients } = await supabase
+          .from('patients')
+          .select('no_rm')
+          .order('created_at', { ascending: false })
+          .limit(50);
+
+        let maxRmNum = 0;
+        for (const p of latestPatients || []) {
+          const num = parseInt(String(p.no_rm || '').replace(/\D/g, ''), 10);
+          if (!Number.isNaN(num) && num > maxRmNum) maxRmNum = num;
+        }
+        noRm = 'RM' + String(maxRmNum + 1).padStart(5, '0');
 
         const { data: newPatient, error: patientErr } = await supabase
           .from('patients')
           .insert({
             no_rm: noRm,
-            full_name: form.full_name,
+            full_name: form.full_name.trim(),
             gender: form.gender,
             date_of_birth: form.date_of_birth,
-            nik: form.nik || null,
+            nik: cleanNik,
             phone: form.phone || null,
             address: form.address || null,
             rt: form.rt || null,
@@ -210,12 +273,13 @@
         noRm = patientFound.no_rm;
       }
 
+      const today = getLocalDateString();
       const selectedClinic = clinics.find(c => c.clinic_id === form.clinic_id);
       const { count: queueCount } = await supabase
         .from('queue_numbers')
         .select('id', { count: 'exact', head: true })
         .eq('clinic_id', form.clinic_id)
-        .eq('queue_date', new Date().toISOString().split('T')[0]);
+        .eq('queue_date', today);
 
       const queueNumber = generateQueueNumber((queueCount || 0) + 1, selectedClinic?.queue_prefix || 'A');
 
@@ -248,6 +312,7 @@
       await supabase
         .from('queue_numbers')
         .insert({
+          queue_date: today,
           queue_number: queueNumber,
           clinic_id: form.clinic_id,
           patient_id: patientId,
@@ -402,10 +467,26 @@
             id="nik"
             type="text"
             bind:value={form.nik}
-            class="input-field"
+            onblur={checkExistingNik}
+            readonly={!isNewPatient}
+            class="input-field {!isNewPatient ? 'bg-gray-100 text-gray-600' : ''}"
             placeholder="Nomor Induk Kependudukan"
             maxlength="16"
           />
+          {#if duplicatePatient && isNewPatient}
+            <div class="mt-2 p-3 bg-amber-50 border border-amber-200 rounded-xl flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+              <p class="text-xs text-amber-800">
+                NIK sudah terdaftar atas nama <span class="font-semibold">{duplicatePatient.full_name}</span> ({duplicatePatient.no_rm}).
+              </p>
+              <button
+                type="button"
+                onclick={() => applyExistingPatient(duplicatePatient)}
+                class="px-3 py-1.5 rounded-lg bg-amber-600 text-white text-xs font-semibold hover:bg-amber-700 whitespace-nowrap"
+              >
+                Gunakan Data Pasien Ini
+              </button>
+            </div>
+          {/if}
         </div>
 
         <div>

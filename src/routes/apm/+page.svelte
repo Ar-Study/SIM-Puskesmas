@@ -1,8 +1,10 @@
 <script>
   import { onMount } from 'svelte';
   import { page } from '$app/state';
+  import { jsPDF } from 'jspdf';
   import { supabase } from '$lib/supabase';
   import { getCurrentUser } from '$lib/auth';
+  import { splitQueueNumber, formatDateTime } from '$lib/utils/helpers';
 
   let initializing = $state(true);
   let step = $state('welcome'); // 'select_puskesmas' | 'welcome' | 'search' | 'select_poli' | 'printed'
@@ -17,8 +19,11 @@
   let loading = $state(false);
   let queueNumber = $state('');
   let visitId = $state('');
+  let registeredAt = $state(null);
   let error = $state('');
   let inactivityTimer = $state(null);
+
+  const queueParts = $derived(splitQueueNumber(queueNumber));
 
   function getLocalDateString(date = new Date()) {
     const y = date.getFullYear();
@@ -28,19 +33,20 @@
   }
 
   function resetToWelcome() {
+    clearTimeout(inactivityTimer);
     step = activePuskesmas ? 'welcome' : 'select_puskesmas';
     patient = null;
     selectedClinic = null;
     searchNik = '';
     queueNumber = '';
     visitId = '';
+    registeredAt = null;
     error = '';
-    resetInactivityTimer();
   }
 
   function resetInactivityTimer() {
     clearTimeout(inactivityTimer);
-    if (!activePuskesmas) return;
+    if (!activePuskesmas || step === 'printed' || step === 'welcome' || step === 'select_puskesmas') return;
     inactivityTimer = setTimeout(() => {
       resetToWelcome();
     }, 30000);
@@ -189,14 +195,194 @@
 
       queueNumber = data.queue_number;
       visitId = data.visit_id;
+      registeredAt = new Date().toISOString();
+      clearTimeout(inactivityTimer);
       step = 'printed';
-      setTimeout(resetToWelcome, 15000);
     } catch (e) {
       console.error('Gagal membuat antrian:', e);
       error = 'Gagal membuat nomor antrian: ' + (e.message || 'Silakan hubungi petugas.');
     } finally {
       loading = false;
     }
+  }
+
+  function downloadTicketImage() {
+    if (!queueNumber) return;
+    const canvas = document.createElement('canvas');
+    const w = 720;
+    const h = 920;
+    canvas.width = w;
+    canvas.height = h;
+    const ctx = canvas.getContext('2d');
+
+    ctx.fillStyle = '#f8fafc';
+    ctx.fillRect(0, 0, w, h);
+
+    // Header band
+    ctx.fillStyle = '#059669';
+    ctx.fillRect(0, 0, w, 175);
+
+    ctx.fillStyle = '#a7f3d0';
+    ctx.font = 'bold 20px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('SMARTHEALTH • NOMOR ANTRIAN APM', w / 2, 54);
+
+    ctx.fillStyle = '#ffffff';
+    ctx.font = 'bold 34px sans-serif';
+    ctx.fillText(activePuskesmas?.name || 'Puskesmas', w / 2, 108);
+
+    const addr = [activePuskesmas?.address, activePuskesmas?.city].filter(Boolean).join(', ');
+    if (addr) {
+      ctx.fillStyle = '#d1fae5';
+      ctx.font = '18px sans-serif';
+      ctx.fillText(addr.slice(0, 56), w / 2, 144);
+    }
+
+    // Main card
+    ctx.fillStyle = '#ffffff';
+    ctx.strokeStyle = '#e2e8f0';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.roundRect(40, 205, w - 80, 665, 24);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = '#64748b';
+    ctx.font = 'bold 22px sans-serif';
+    ctx.fillText('NOMOR ANTRIAN ANDA', w / 2, 265);
+
+    const parts = splitQueueNumber(queueNumber);
+    if (parts.prefix) {
+      ctx.fillStyle = '#94a3b8';
+      ctx.font = 'bold 30px monospace';
+      ctx.fillText(parts.prefix, w / 2, 325);
+    }
+
+    ctx.fillStyle = '#047857';
+    ctx.font = '900 170px sans-serif';
+    ctx.fillText(parts.shortNumber, w / 2, 495);
+
+    ctx.fillStyle = '#0f172a';
+    ctx.font = 'bold 32px sans-serif';
+    ctx.fillText(selectedClinic?.name || '-', w / 2, 565);
+
+    // Divider
+    ctx.strokeStyle = '#cbd5e1';
+    ctx.setLineDash([8, 8]);
+    ctx.beginPath();
+    ctx.moveTo(80, 605);
+    ctx.lineTo(w - 80, 605);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    // Details
+    ctx.textAlign = 'left';
+    const rows = [
+      ['ID Kunjungan', visitId || '-'],
+      ['Nama Pasien', patient?.full_name || '-'],
+      ['No. RM', patient?.no_rm || '-'],
+      ['Waktu Daftar', formatDateTime(registeredAt)]
+    ];
+    let y = 660;
+    for (const [label, val] of rows) {
+      ctx.fillStyle = '#64748b';
+      ctx.font = '20px sans-serif';
+      ctx.textAlign = 'left';
+      ctx.fillText(label, 80, y);
+
+      ctx.fillStyle = '#0f172a';
+      ctx.font = 'bold 22px monospace';
+      ctx.textAlign = 'right';
+      ctx.fillText(String(val), w - 80, y);
+      y += 48;
+    }
+
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#64748b';
+    ctx.font = '18px sans-serif';
+    ctx.fillText('Silakan menunggu di area tunggu poli', w / 2, 845);
+
+    const link = document.createElement('a');
+    link.download = `antrian-${queueNumber}.png`;
+    link.href = canvas.toDataURL('image/png');
+    link.click();
+  }
+
+  function downloadTicketPdf() {
+    if (!queueNumber) return;
+    const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: [105, 148] });
+    const w = 105;
+    const parts = splitQueueNumber(queueNumber);
+
+    doc.setFillColor(5, 150, 105);
+    doc.rect(0, 0, w, 28, 'F');
+
+    doc.setTextColor(209, 250, 229);
+    doc.setFontSize(8);
+    doc.setFont('helvetica', 'bold');
+    doc.text('SMARTHEALTH • ANJUNGAN MANDIRI', w / 2, 9, { align: 'center' });
+
+    doc.setTextColor(255, 255, 255);
+    doc.setFontSize(13);
+    doc.text(activePuskesmas?.name || 'Puskesmas', w / 2, 17, { align: 'center' });
+
+    const addr = [activePuskesmas?.address, activePuskesmas?.city].filter(Boolean).join(', ');
+    if (addr) {
+      doc.setFontSize(7);
+      doc.setFont('helvetica', 'normal');
+      doc.text(addr.slice(0, 55), w / 2, 23, { align: 'center' });
+    }
+
+    doc.setTextColor(100, 116, 139);
+    doc.setFontSize(9);
+    doc.setFont('helvetica', 'bold');
+    doc.text('NOMOR ANTRIAN ANDA', w / 2, 40, { align: 'center' });
+
+    if (parts.prefix) {
+      doc.setTextColor(148, 163, 184);
+      doc.setFontSize(11);
+      doc.setFont('courier', 'bold');
+      doc.text(parts.prefix, w / 2, 48, { align: 'center' });
+    }
+
+    doc.setTextColor(4, 120, 87);
+    doc.setFontSize(46);
+    doc.setFont('helvetica', 'bold');
+    doc.text(parts.shortNumber, w / 2, 68, { align: 'center' });
+
+    doc.setTextColor(15, 23, 42);
+    doc.setFontSize(13);
+    doc.text(selectedClinic?.name || '-', w / 2, 80, { align: 'center' });
+
+    doc.setDrawColor(203, 213, 225);
+    doc.line(10, 86, w - 10, 86);
+
+    const rows = [
+      ['ID Kunjungan', visitId || '-'],
+      ['Pasien', patient?.full_name || '-'],
+      ['No. RM', patient?.no_rm || '-'],
+      ['Waktu', formatDateTime(registeredAt)]
+    ];
+    let y = 95;
+    for (const [label, val] of rows) {
+      doc.setTextColor(100, 116, 139);
+      doc.setFontSize(8);
+      doc.setFont('helvetica', 'normal');
+      doc.text(label, 12, y);
+
+      doc.setTextColor(15, 23, 42);
+      doc.setFontSize(8.5);
+      doc.setFont('courier', 'bold');
+      doc.text(String(val), w - 12, y, { align: 'right' });
+      y += 8;
+    }
+
+    doc.setTextColor(100, 116, 139);
+    doc.setFontSize(7.5);
+    doc.setFont('helvetica', 'normal');
+    doc.text('Silakan menunggu di area tunggu poli', w / 2, 136, { align: 'center' });
+
+    doc.save(`antrian-${queueNumber}.pdf`);
   }
 
   function switchPuskesmas() {
@@ -387,30 +573,84 @@
     </div>
 
   {:else if step === 'printed'}
-    <div class="text-center space-y-6 px-8">
-      <div class="w-24 h-24 mx-auto bg-white/15 rounded-full flex items-center justify-center">
-        <svg class="w-14 h-14 text-white" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
-          <path stroke-linecap="round" stroke-linejoin="round" d="M9 12.75L11.25 15 15 9.75M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
-        </svg>
-      </div>
-      <div>
-        <p class="text-lg font-semibold text-emerald-200 mb-2">{activePuskesmas?.name}</p>
-        <h2 class="text-4xl sm:text-5xl font-bold text-white mb-4">Nomor Antrian Anda</h2>
-        <div class="text-6xl sm:text-8xl font-black text-white tracking-wider bg-white/10 inline-block px-10 py-6 rounded-3xl">
-          {queueNumber}
+    <div class="w-full max-w-md px-6">
+      <div class="bg-white rounded-3xl shadow-2xl overflow-hidden text-center">
+        <div class="bg-emerald-700 px-6 py-5 text-white">
+          <p class="text-xs uppercase tracking-widest text-emerald-200 font-semibold">SMARTHEALTH • ANJUNGAN MANDIRI</p>
+          <p class="text-xl font-bold mt-1">{activePuskesmas?.name}</p>
         </div>
-        {#if visitId}
-          <p class="text-lg font-mono text-emerald-100 mt-4">ID Kunjungan: <span class="font-bold text-white">{visitId}</span></p>
-        {/if}
-        <p class="text-2xl text-emerald-100 mt-4">{selectedClinic?.name}</p>
-        <p class="text-lg text-emerald-200/70 mt-2">Silakan menunggu di area tunggu poli</p>
+
+        <div class="px-6 py-7 space-y-5">
+          <div>
+            <p class="text-xs font-semibold uppercase tracking-wider text-gray-400">Nomor Antrian Anda</p>
+            <div class="mt-2 inline-flex flex-col items-center px-8 py-4 rounded-2xl bg-emerald-50 border-2 border-emerald-200">
+              {#if queueParts.prefix}
+                <span class="text-sm font-mono font-semibold text-emerald-600/80 tracking-widest">
+                  {queueParts.prefix}
+                </span>
+              {/if}
+              <span class="text-7xl sm:text-8xl font-black text-emerald-700 tracking-wider leading-none mt-1">
+                {queueParts.shortNumber}
+              </span>
+            </div>
+            <p class="text-xl font-bold text-gray-900 mt-4">{selectedClinic?.name}</p>
+          </div>
+
+          <div class="border-t border-dashed border-gray-200 pt-4 space-y-2 text-sm">
+            {#if visitId}
+              <div class="flex justify-between items-center">
+                <span class="text-gray-500">ID Kunjungan</span>
+                <span class="font-mono font-bold text-gray-900">{visitId}</span>
+              </div>
+            {/if}
+            <div class="flex justify-between items-center">
+              <span class="text-gray-500">Pasien</span>
+              <span class="font-semibold text-gray-900">{patient?.full_name || '-'}</span>
+            </div>
+            <div class="flex justify-between items-center">
+              <span class="text-gray-500">No. RM</span>
+              <span class="font-mono text-gray-700">{patient?.no_rm || '-'}</span>
+            </div>
+            <div class="flex justify-between items-center">
+              <span class="text-gray-500">Waktu</span>
+              <span class="text-gray-700 text-xs">{formatDateTime(registeredAt)}</span>
+            </div>
+          </div>
+
+          <p class="text-xs text-gray-400">Silakan download nomor antrian ini &amp; menunggu di area tunggu poli</p>
+
+          <div class="grid grid-cols-2 gap-3 pt-1">
+            <button
+              type="button"
+              onclick={downloadTicketImage}
+              class="py-3 px-4 rounded-xl bg-emerald-600 text-white text-sm font-semibold hover:bg-emerald-700 active:scale-95 transition-all flex items-center justify-center gap-2"
+            >
+              <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M3 16.5v2.25A2.25 2.25 0 005.25 21h13.5A2.25 2.25 0 0021 18.75V16.5M16.5 12L12 16.5m0 0L7.5 12m4.5 4.5V3" />
+              </svg>
+              Download Gambar
+            </button>
+            <button
+              type="button"
+              onclick={downloadTicketPdf}
+              class="py-3 px-4 rounded-xl bg-slate-800 text-white text-sm font-semibold hover:bg-slate-900 active:scale-95 transition-all flex items-center justify-center gap-2"
+            >
+              <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M19.5 14.25v-2.625a3.375 3.375 0 00-3.375-3.375h-1.5A1.125 1.125 0 0113.5 7.125v-1.5a3.375 3.375 0 00-3.375-3.375H8.25m2.25 0H5.625c-.621 0-1.125.504-1.125 1.125v17.25c0 .621.504 1.125 1.125 1.125h12.75c.621 0 1.125-.504 1.125-1.125V11.25a9 9 0 00-9-9z" />
+              </svg>
+              Download PDF
+            </button>
+          </div>
+
+          <button
+            type="button"
+            onclick={resetToWelcome}
+            class="w-full py-3 rounded-xl bg-gray-100 text-gray-700 text-sm font-semibold hover:bg-gray-200 transition-colors"
+          >
+            Selesai
+          </button>
+        </div>
       </div>
-      <button
-        onclick={resetToWelcome}
-        class="px-8 py-3 bg-white/15 text-white font-semibold rounded-xl hover:bg-white/25 transition-colors"
-      >
-        Selesai
-      </button>
     </div>
   {/if}
 

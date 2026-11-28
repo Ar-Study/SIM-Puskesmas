@@ -1,6 +1,7 @@
 <script>
   import { supabase } from '$lib/supabase';
   import { formatDate } from '$lib/utils/helpers';
+  import QueueBadge from '$lib/components/QueueBadge.svelte';
 
   function getLocalDateString(date = new Date()) {
     const y = date.getFullYear();
@@ -25,6 +26,7 @@
       const matchSearch = !search ||
         o.visit_id?.toLowerCase().includes(q) ||
         o.patient_visitations?.visit_id?.toLowerCase().includes(q) ||
+        o.patient_visitations?.queue_number?.toLowerCase().includes(q) ||
         o.patient_visitations?.patients?.no_rm?.toLowerCase().includes(q) ||
         o.patient_visitations?.patients?.full_name?.toLowerCase().includes(q);
       const matchTab = (activeTab === 'incoming' && (o.status === 'ordered' || o.status === 'in_progress')) ||
@@ -42,6 +44,7 @@
           *,
           patient_visitations (
             visit_id,
+            queue_number,
             patients (full_name, no_rm),
             clinics (name)
           ),
@@ -158,7 +161,7 @@
         <svg class="absolute left-3 top-1/2 -translate-y-1/2 w-5 h-5 text-gray-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
           <path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-5.197-5.197m0 0A7.5 7.5 0 105.196 5.196a7.5 7.5 0 0010.607 10.607z" />
         </svg>
-        <input type="text" bind:value={search} placeholder="Cari ID Rawat Jalan (vst-...), No RM, atau nama pasien..." class="input-field pl-10 font-mono text-sm" />
+        <input type="text" bind:value={search} placeholder="Cari ID Rawat Jalan (vst-...), No Antrian, No RM, atau nama..." class="input-field pl-10 font-mono text-sm" />
       </div>
       <div class="flex flex-wrap items-center gap-2">
         <input
@@ -213,6 +216,7 @@
           <thead>
             <tr>
               <th class="table-header px-4 py-3 text-left">ID Rawat Jalan</th>
+              <th class="table-header px-4 py-3 text-left">No. Antrian</th>
               <th class="table-header px-4 py-3 text-left">No RM</th>
               <th class="table-header px-4 py-3 text-left">Pasien</th>
               <th class="table-header px-4 py-3 text-left">Pemeriksaan</th>
@@ -231,6 +235,9 @@
                   <span class="font-mono text-xs font-semibold px-2 py-0.5 rounded bg-slate-100 text-slate-800 border border-slate-200">
                     {order.visit_id || order.patient_visitations?.visit_id || '-'}
                   </span>
+                </td>
+                <td class="table-cell">
+                  <QueueBadge queueNumber={order.patient_visitations?.queue_number} />
                 </td>
                 <td class="table-cell font-mono text-xs">{order.patient_visitations?.patients?.no_rm || '-'}</td>
                 <td class="table-cell font-medium">{order.patient_visitations?.patients?.full_name || '-'}</td>
@@ -266,6 +273,9 @@
               <span class="font-mono text-xs font-semibold px-2 py-0.5 rounded bg-slate-100 text-slate-800 border border-slate-200">
                 {selectedOrder.visit_id || selectedOrder.patient_visitations?.visit_id || '-'}
               </span>
+              {#if selectedOrder.patient_visitations?.queue_number}
+                <QueueBadge queueNumber={selectedOrder.patient_visitations.queue_number} />
+              {/if}
               <span>{selectedOrder.patient_visitations?.patients?.full_name || '-'} | {selectedOrder.patient_visitations?.patients?.no_rm || '-'}</span>
             </p>
           </div>

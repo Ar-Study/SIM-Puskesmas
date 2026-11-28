@@ -6,6 +6,7 @@
   import { supabase } from '$lib/supabase';
   import { formatDate, formatDateTime, calculateAge } from '$lib/utils/helpers';
   import { STATUS_PEMBAYARAN, STATUS_PERIKSA, STATUS_KELUAR, VISIT_TYPES } from '$lib/utils/constants';
+  import QueueBadge from '$lib/components/QueueBadge.svelte';
 
   let visit = $state(null);
   let patient = $state(null);
@@ -196,8 +197,8 @@
           </h2>
           <div class="grid grid-cols-2 md:grid-cols-3 gap-4">
             <div>
-              <p class="text-xs text-gray-500 uppercase tracking-wide">No. Antrian</p>
-              <p class="text-sm font-bold text-primary-600 font-mono">{visit.queue_number || '-'}</p>
+              <p class="text-xs text-gray-500 uppercase tracking-wide mb-1">No. Antrian</p>
+              <QueueBadge queueNumber={visit.queue_number} />
             </div>
             <div>
               <p class="text-xs text-gray-500 uppercase tracking-wide">Poli</p>

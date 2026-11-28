@@ -4,6 +4,7 @@
   import { supabase } from '$lib/supabase';
   import { getCurrentUser, canAccessPath } from '$lib/auth';
   import { formatDateTime, formatCurrency } from '$lib/utils/helpers';
+  import QueueBadge from '$lib/components/QueueBadge.svelte';
 
   let stats = $state({
     patients: 0,
@@ -287,6 +288,7 @@
               <thead>
                 <tr>
                   <th class="table-header px-4 py-3 text-left">ID Kunjungan</th>
+                  <th class="table-header px-4 py-3 text-left">No. Antrian</th>
                   <th class="table-header px-4 py-3 text-left">Tanggal</th>
                   <th class="table-header px-4 py-3 text-left">NIK</th>
                   <th class="table-header px-4 py-3 text-left">Nama Pasien</th>
@@ -301,6 +303,9 @@
                       <span class="font-mono text-xs font-semibold px-2 py-0.5 rounded bg-slate-100 text-slate-800 border border-slate-200">
                         {visit.visit_id}
                       </span>
+                    </td>
+                    <td class="table-cell">
+                      <QueueBadge queueNumber={visit.queue_number} />
                     </td>
                     <td class="table-cell text-xs text-gray-600 whitespace-nowrap">{formatDateTime(visit.visit_date)}</td>
                     <td class="table-cell font-mono text-xs text-gray-600">{visit.patients?.nik || '-'}</td>

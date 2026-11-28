@@ -4,6 +4,7 @@
   import { base } from '$app/paths';
   import { supabase } from '$lib/supabase';
   import { formatDate, formatCurrency } from '$lib/utils/helpers';
+  import QueueBadge from '$lib/components/QueueBadge.svelte';
 
   const visitId = $derived(page.params.visitId);
 
@@ -218,7 +219,15 @@
         </svg>
       </button>
       <div class="flex-1">
-        <h1 class="text-2xl font-bold text-gray-900">Detail Tagihan</h1>
+        <div class="flex items-center gap-2 flex-wrap">
+          <h1 class="text-2xl font-bold text-gray-900">Detail Tagihan</h1>
+          <span class="font-mono text-xs font-semibold px-2 py-0.5 rounded bg-slate-100 text-slate-800 border border-slate-200">
+            {visit.visit_id}
+          </span>
+          {#if visit.queue_number}
+            <QueueBadge queueNumber={visit.queue_number} />
+          {/if}
+        </div>
         <p class="text-sm text-gray-500 mt-1">{visit.patients?.full_name} - {visit.patients?.no_rm}</p>
       </div>
       <div class="flex gap-2">

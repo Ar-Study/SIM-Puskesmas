@@ -4,6 +4,7 @@
   import { base } from '$app/paths';
   import { supabase } from '$lib/supabase';
   import { formatDate, formatCurrency } from '$lib/utils/helpers';
+  import QueueBadge from '$lib/components/QueueBadge.svelte';
 
   const prescriptionId = $derived(page.params.id);
 
@@ -24,6 +25,7 @@
           *,
           patient_visitations (
             visit_id,
+            queue_number,
             patients (full_name, no_rm, phone),
             clinics (name)
           ),
@@ -144,6 +146,10 @@
             <span class="font-mono text-xs font-semibold px-2 py-0.5 rounded bg-slate-100 text-slate-800 border border-slate-200">
               {prescription.visit_id || prescription.patient_visitations?.visit_id || '-'}
             </span>
+          </div>
+          <div class="flex justify-between items-center">
+            <span class="text-sm text-gray-500">No. Antrian</span>
+            <QueueBadge queueNumber={prescription.patient_visitations?.queue_number} />
           </div>
           <div class="flex justify-between">
             <span class="text-sm text-gray-500">Status</span>

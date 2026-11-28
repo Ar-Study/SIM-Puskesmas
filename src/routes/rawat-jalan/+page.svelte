@@ -4,6 +4,7 @@
   import { supabase } from '$lib/supabase';
   import { formatDate } from '$lib/utils/helpers';
   import { STATUS_PERIKSA } from '$lib/utils/constants';
+  import QueueBadge from '$lib/components/QueueBadge.svelte';
 
   function getLocalDateString(date = new Date()) {
     const y = date.getFullYear();
@@ -36,6 +37,7 @@
     visits.filter(v => {
       const matchSearch = !search ||
         v.visit_id?.toLowerCase().includes(search.toLowerCase()) ||
+        v.queue_number?.toLowerCase().includes(search.toLowerCase()) ||
         v.patients?.full_name?.toLowerCase().includes(search.toLowerCase()) ||
         v.patients?.no_rm?.toLowerCase().includes(search.toLowerCase());
 
@@ -197,7 +199,7 @@
         <input
           type="text"
           bind:value={search}
-          placeholder="Cari ID Rawat Jalan (vst-...), No RM, atau Nama Pasien..."
+          placeholder="Cari ID Rawat Jalan (vst-...), No Antrian, No RM, atau Nama Pasien..."
           class="input-field pl-10"
         />
       </div>
@@ -249,6 +251,7 @@
           <thead>
             <tr>
               <th class="table-header px-4 py-3 text-left">ID Rawat Jalan</th>
+              <th class="table-header px-4 py-3 text-left">No. Antrian</th>
               <th class="table-header px-4 py-3 text-left">No RM</th>
               <th class="table-header px-4 py-3 text-left">Nama Pasien</th>
               <th class="table-header px-4 py-3 text-left">Poli / Unit</th>
@@ -288,6 +291,9 @@
                       {/if}
                     </button>
                   </div>
+                </td>
+                <td class="table-cell">
+                  <QueueBadge queueNumber={visit.queue_number} />
                 </td>
                 <td class="table-cell font-mono text-xs text-gray-600">{visit.patients?.no_rm || '-'}</td>
                 <td class="table-cell">

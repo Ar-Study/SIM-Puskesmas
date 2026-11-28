@@ -3,6 +3,7 @@
   import { base } from '$app/paths';
   import { supabase } from '$lib/supabase';
   import { formatDate, formatCurrency } from '$lib/utils/helpers';
+  import QueueBadge from '$lib/components/QueueBadge.svelte';
 
   function getLocalDateString(date = new Date()) {
     const y = date.getFullYear();
@@ -26,6 +27,7 @@
       const matchSearch = !search ||
         inv.visit_id?.toLowerCase().includes(search.toLowerCase()) ||
         inv.invoice_id?.toLowerCase().includes(search.toLowerCase()) ||
+        inv.patient_visitations?.queue_number?.toLowerCase().includes(search.toLowerCase()) ||
         inv.patient_visitations?.patients?.full_name?.toLowerCase().includes(search.toLowerCase()) ||
         inv.patient_visitations?.patients?.no_rm?.toLowerCase().includes(search.toLowerCase());
       const matchStatus = filterStatus === 'all' ||
@@ -51,6 +53,7 @@
           *,
           patient_visitations (
             visit_id,
+            queue_number,
             kd_poli_bpjs,
             kode_antrean,
             patients (full_name, no_rm, insurance_number),
@@ -114,7 +117,7 @@
         <input
           type="text"
           bind:value={search}
-          placeholder="Cari ID Rawat Jalan (vst-...), No Invoice, RM, atau nama..."
+          placeholder="Cari ID Rawat Jalan (vst-...), No Antrian, No Invoice, RM, atau nama..."
           class="input-field pl-10 font-mono text-sm"
         />
       </div>
@@ -164,6 +167,7 @@
           <thead>
               <tr>
                 <th class="table-header px-4 py-3 text-left">ID Rawat Jalan</th>
+                <th class="table-header px-4 py-3 text-left">No. Antrian</th>
                 <th class="table-header px-4 py-3 text-left">Invoice</th>
                 <th class="table-header px-4 py-3 text-left">No RM</th>
                 <th class="table-header px-4 py-3 text-left">Pasien</th>
@@ -182,6 +186,9 @@
                   <span class="font-mono text-xs font-semibold px-2 py-0.5 rounded bg-slate-100 text-slate-800 border border-slate-200">
                     {inv.visit_id}
                   </span>
+                </td>
+                <td class="table-cell">
+                  <QueueBadge queueNumber={inv.patient_visitations?.queue_number} />
                 </td>
                 <td class="table-cell font-mono text-xs text-gray-600">{inv.invoice_id}</td>
                 <td class="table-cell font-mono text-xs">{inv.patient_visitations?.patients?.no_rm || '-'}</td>
