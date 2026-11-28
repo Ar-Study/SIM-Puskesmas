@@ -20,6 +20,7 @@
     TARIFF_TYPES
   } from '$lib/utils/constants';
   import { formatDate } from '$lib/utils/helpers';
+  import PasswordInput from '$lib/components/PasswordInput.svelte';
 
   let currentProfile = $state(null);
   let authReady = $state(false);
@@ -1379,7 +1380,7 @@
                   </div>
                   <div>
                     <label class="label">Password Login Admin * (min. 6 karakter)</label>
-                    <input type="password" bind:value={form.admin_password} class="input-field" placeholder="••••••••" />
+                    <PasswordInput bind:value={form.admin_password} />
                   </div>
                 </div>
               {/if}
@@ -1390,7 +1391,7 @@
           <div><label class="label">Nama Lengkap *</label><input type="text" bind:value={form.full_name} class="input-field" /></div>
           {#if modalMode === 'add'}
             <div><label class="label">Email Login *</label><input type="email" bind:value={form.email} class="input-field" placeholder="user@puskesmas.go.id" /></div>
-            <div><label class="label">Password * (min. 6 karakter)</label><input type="password" bind:value={form.password} class="input-field" placeholder="••••••••" /></div>
+            <div><label class="label">Password * (min. 6 karakter)</label><PasswordInput bind:value={form.password} /></div>
           {:else}
             <div><label class="label">Email</label><input type="email" value={form.email || '-'} disabled class="input-field bg-gray-100 text-gray-500" /></div>
           {/if}
