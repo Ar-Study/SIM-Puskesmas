@@ -142,6 +142,13 @@ export async function seedDefaultPuskesmasClinics(puskesmas_id) {
   if (error) throw error;
 }
 
+export async function seedDefaultPuskesmasTariffs(puskesmas_id) {
+  const { error } = await supabase.rpc('seed_default_puskesmas_tariffs', {
+    p_puskesmas_id: puskesmas_id
+  });
+  if (error) throw error;
+}
+
 export const ROLE_ALLOWED_PATHS = {
   super_admin: ['/', '/apm', '/registrasi', '/rawat-jalan', '/rekam-medis', '/rawat-inap', '/laboratorium', '/farmasi', '/kasir', '/laporan', '/admin'],
   admin: ['/', '/apm', '/registrasi', '/rawat-jalan', '/rekam-medis', '/rawat-inap', '/laboratorium', '/farmasi', '/kasir', '/laporan', '/admin'],

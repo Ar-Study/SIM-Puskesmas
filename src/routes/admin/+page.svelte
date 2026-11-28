@@ -8,7 +8,8 @@
     isAdmin,
     createTenantUser,
     updateTenantUser,
-    seedDefaultPuskesmasClinics
+    seedDefaultPuskesmasClinics,
+    seedDefaultPuskesmasTariffs
   } from '$lib/auth';
   import {
     ROLES,
@@ -39,6 +40,7 @@
   let drugs = $state([]);
   let drugCatalogs = $state([]);
   let tariffs = $state([]);
+  let tariffCatalogs = $state([]);
   let diagnoses = $state([]);
   let profiles = $state([]);
 
@@ -57,6 +59,15 @@
     expiry_date: ''
   });
 
+  let showTariffImportModal = $state(false);
+  let tariffCatalogSearch = $state('');
+  let tariffImportForm = $state({
+    catalog_id: '',
+    puskesmas_id: '',
+    price: 0,
+    clinic_id: ''
+  });
+
   const superAdmin = $derived(isSuperAdmin(currentProfile));
   const adminUser = $derived(isAdmin(currentProfile));
   const availableRoles = $derived(superAdmin ? ROLES : PUSKESMAS_ROLES);
@@ -68,10 +79,30 @@
     { id: 'pasien', label: 'Pasien' },
     { id: 'obat', label: 'Obat Puskesmas' },
     { id: 'katalog_obat', label: 'Katalog Obat (Global)' },
-    { id: 'tarif', label: 'Tarif' },
+    { id: 'tarif', label: 'Tarif Puskesmas' },
+    { id: 'katalog_tarif', label: 'Katalog Tarif (Global)' },
     { id: 'diagnosis', label: 'Diagnosis (Global)' },
     { id: 'user', label: 'User / Akun' }
   ]);
+
+  const filteredTariffCatalogs = $derived(
+    tariffCatalogs.filter((c) => {
+      if (!tariffCatalogSearch.trim()) return true;
+      const q = tariffCatalogSearch.trim().toLowerCase();
+      return (
+        c.name?.toLowerCase().includes(q) ||
+        c.category?.toLowerCase().includes(q) ||
+        c.code?.toLowerCase().includes(q) ||
+        c.default_clinic_name?.toLowerCase().includes(q)
+      );
+    })
+  );
+
+  const tariffImportClinics = $derived(
+    superAdmin && tariffImportForm.puskesmas_id
+      ? clinics.filter((c) => c.puskesmas_id === tariffImportForm.puskesmas_id)
+      : filteredClinics
+  );
 
   const filteredCatalogs = $derived(
     drugCatalogs.filter((c) => {
@@ -138,7 +169,7 @@
     loading = true;
     errorMsg = '';
     try {
-      const [pkmRes, cRes, eRes, pRes, dRes, dcRes, tRes, dxRes, uRes] = await Promise.all([
+      const [pkmRes, cRes, eRes, pRes, dRes, dcRes, tRes, tcRes, dxRes, uRes] = await Promise.all([
         supabase.from('puskesmas').select('*').order('name'),
         supabase.from('clinics').select('*').order('name'),
         supabase.from('employees').select('*').order('full_name'),
@@ -146,6 +177,7 @@
         supabase.from('drugs').select('*').order('name'),
         supabase.from('drug_catalogs').select('*').order('name'),
         supabase.from('tariffs').select('*, clinics(name)').order('category'),
+        supabase.from('tariff_catalogs').select('*').order('category').order('name'),
         supabase.from('diagnoses').select('*').order('code'),
         supabase.from('profiles').select('*').order('full_name')
       ]);
@@ -157,6 +189,7 @@
       drugs = dRes.data || [];
       drugCatalogs = dcRes.data || [];
       tariffs = tRes.data || [];
+      tariffCatalogs = tcRes.data || [];
       diagnoses = dxRes.data || [];
       profiles = uRes.data || [];
     } catch (e) {
@@ -277,6 +310,16 @@
           price: 0,
           clinic_id: ''
         };
+      case 'katalog_tarif':
+        return {
+          code: '',
+          category: 'Konsultasi',
+          name: '',
+          description: '',
+          default_price: 0,
+          default_clinic_name: '',
+          is_active: true
+        };
       case 'diagnosis':
         return { code: '', name: '', description: '', category: '' };
       case 'user':
@@ -310,10 +353,96 @@
       payload.kfa_code = payload.kfa_code?.trim() || null;
       delete payload.puskesmas_id;
     }
-    if (!superAdmin && tab !== 'diagnosis' && tab !== 'puskesmas' && tab !== 'katalog_obat') {
+    if (tab === 'katalog_tarif') {
+      payload.code = payload.code?.trim() || null;
+      payload.default_clinic_name = payload.default_clinic_name?.trim() || null;
+      delete payload.puskesmas_id;
+    }
+    if (!superAdmin && tab !== 'diagnosis' && tab !== 'puskesmas' && tab !== 'katalog_obat' && tab !== 'katalog_tarif') {
       payload.puskesmas_id = currentProfile?.puskesmas_id;
     }
     return payload;
+  }
+
+  function openTariffImport(catalogItem = null) {
+    errorMsg = '';
+    const targetPkm = getDefaultPuskesmasId();
+    const matchedClinic = catalogItem?.default_clinic_name
+      ? clinics.find(
+          (c) =>
+            c.puskesmas_id === targetPkm &&
+            c.name?.toLowerCase().trim() === catalogItem.default_clinic_name.toLowerCase().trim()
+        )
+      : null;
+
+    tariffImportForm = {
+      catalog_id: catalogItem?.catalog_id || '',
+      puskesmas_id: targetPkm,
+      price: catalogItem?.default_price ?? 0,
+      clinic_id: matchedClinic?.clinic_id || ''
+    };
+    showTariffImportModal = true;
+  }
+
+  function onTariffCatalogSelect() {
+    const cat = tariffCatalogs.find((c) => c.catalog_id === tariffImportForm.catalog_id);
+    if (!cat) return;
+    tariffImportForm.price = cat.default_price ?? 0;
+    const matchedClinic = cat.default_clinic_name
+      ? tariffImportClinics.find(
+          (c) => c.name?.toLowerCase().trim() === cat.default_clinic_name.toLowerCase().trim()
+        )
+      : null;
+    tariffImportForm.clinic_id = matchedClinic?.clinic_id || '';
+  }
+
+  async function submitTariffImport() {
+    if (!tariffImportForm.catalog_id) {
+      errorMsg = 'Pilih tarif dari katalog global terlebih dahulu';
+      return;
+    }
+    saving = true;
+    errorMsg = '';
+    feedbackMsg = '';
+    try {
+      const { error } = await supabase.rpc('activate_catalog_tariff', {
+        p_catalog_id: tariffImportForm.catalog_id,
+        p_price: Number(tariffImportForm.price) || 0,
+        p_clinic_id: tariffImportForm.clinic_id || null,
+        p_puskesmas_id: superAdmin ? tariffImportForm.puskesmas_id : null
+      });
+      if (error) throw error;
+      showTariffImportModal = false;
+      const cat = tariffCatalogs.find((c) => c.catalog_id === tariffImportForm.catalog_id);
+      feedbackMsg = `Tarif "${cat?.name || tariffImportForm.catalog_id}" berhasil diaktifkan ke Puskesmas.`;
+      await loadData();
+    } catch (e) {
+      console.error('Gagal mengaktifkan tarif katalog:', e);
+      errorMsg = e.message || 'Gagal mengaktifkan tarif dari katalog';
+    } finally {
+      saving = false;
+    }
+  }
+
+  async function seedTariffsForCurrent() {
+    const targetPkm = getDefaultPuskesmasId();
+    if (!targetPkm) return;
+    saving = true;
+    feedbackMsg = '';
+    errorMsg = '';
+    try {
+      const { data: added, error } = await supabase.rpc('seed_default_puskesmas_tariffs', {
+        p_puskesmas_id: targetPkm
+      });
+      if (error) throw error;
+      feedbackMsg = `${added || 0} tarif standar berhasil ditambahkan ke ${getPuskesmasName(targetPkm)}.`;
+      await loadData();
+    } catch (e) {
+      console.error('Gagal seed tarif:', e);
+      alert('Gagal menambahkan tarif standar: ' + e.message);
+    } finally {
+      saving = false;
+    }
   }
 
   function openCatalogImport(catalogItem = null) {
@@ -411,6 +540,7 @@
 
           if (form.seed_default_clinics) {
             await seedDefaultPuskesmasClinics(createdPkm.puskesmas_id);
+            await seedDefaultPuskesmasTariffs(createdPkm.puskesmas_id);
           }
 
           if (form.create_admin) {
@@ -493,9 +623,11 @@
                 ? 'drug_catalogs'
                 : activeTab === 'tarif'
                   ? 'tariffs'
-                  : activeTab === 'diagnosis'
-                    ? 'diagnoses'
-                    : null;
+                  : activeTab === 'katalog_tarif'
+                    ? 'tariff_catalogs'
+                    : activeTab === 'diagnosis'
+                      ? 'diagnoses'
+                      : null;
 
       if (!table) return;
 
@@ -510,7 +642,7 @@
               ? 'employee_id'
               : activeTab === 'obat'
                 ? 'drug_id'
-                : activeTab === 'katalog_obat'
+                : activeTab === 'katalog_obat' || activeTab === 'katalog_tarif'
                   ? 'catalog_id'
                   : activeTab === 'tarif'
                     ? 'tariff_id'
@@ -550,9 +682,11 @@
                   ? 'drug_catalogs'
                   : activeTab === 'tarif'
                     ? 'tariffs'
-                    : activeTab === 'diagnosis'
-                      ? 'diagnoses'
-                      : null;
+                    : activeTab === 'katalog_tarif'
+                      ? 'tariff_catalogs'
+                      : activeTab === 'diagnosis'
+                        ? 'diagnoses'
+                        : null;
       const idField =
         activeTab === 'puskesmas'
           ? 'puskesmas_id'
@@ -562,7 +696,7 @@
               ? 'employee_id'
               : activeTab === 'obat'
                 ? 'drug_id'
-                : activeTab === 'katalog_obat'
+                : activeTab === 'katalog_obat' || activeTab === 'katalog_tarif'
                   ? 'catalog_id'
                   : activeTab === 'tarif'
                     ? 'tariff_id'
@@ -633,7 +767,7 @@
             Salin Link APM
           </button>
         {/if}
-        {#if superAdmin && activeTab !== 'puskesmas' && activeTab !== 'diagnosis' && activeTab !== 'katalog_obat'}
+        {#if superAdmin && !['puskesmas', 'diagnosis', 'katalog_obat', 'katalog_tarif'].includes(activeTab)}
           <label for="pkm-filter" class="text-xs font-medium text-gray-500 whitespace-nowrap">Filter Puskesmas:</label>
           <select
             id="pkm-filter"
@@ -683,6 +817,14 @@
               <span class="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-medium bg-blue-50 text-blue-700 border border-blue-200">
                 Katalog Obat Global (DOEN/Fornas/KFA) — referensi standar untuk disalin ke inventori Puskesmas
               </span>
+            {:else if activeTab === 'katalog_tarif'}
+              <span class="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-medium bg-blue-50 text-blue-700 border border-blue-200">
+                Katalog Tarif Global (Perda/Standar) — referensi tindakan &amp; tarif untuk diaktifkan di tiap Puskesmas
+              </span>
+            {:else if activeTab === 'tarif'}
+              <span class="text-xs text-gray-500">
+                Nominal tarif dan pemetaan poli terisolasi per Puskesmas (bisa ambil dari Katalog Global atau tambah lokal).
+              </span>
             {:else if activeTab === 'obat'}
               <span class="text-xs text-gray-500">
                 Stok, sumber dana (APBD/DAK/BLUD), kadaluarsa, dan status obat terisolasi per Puskesmas.
@@ -706,10 +848,20 @@
               <button onclick={openAdd} class="btn-primary">
                 + Tambah Obat Lokal
               </button>
-            {:else if activeTab === 'katalog_obat'}
+            {:else if activeTab === 'tarif'}
+              <button onclick={seedTariffsForCurrent} disabled={saving} class="btn-secondary">
+                Isi Tarif Standar
+              </button>
+              <button onclick={() => openTariffImport()} class="btn-secondary">
+                + Ambil dari Katalog Global
+              </button>
+              <button onclick={openAdd} class="btn-primary">
+                + Tambah Tarif Lokal
+              </button>
+            {:else if activeTab === 'katalog_obat' || activeTab === 'katalog_tarif'}
               {#if superAdmin}
                 <button onclick={openAdd} class="btn-primary">
-                  + Tambah Katalog Obat
+                  + Tambah {activeTab === 'katalog_obat' ? 'Katalog Obat' : 'Katalog Tarif'}
                 </button>
               {/if}
             {:else if activeTab !== 'pasien'}
@@ -993,12 +1145,71 @@
                   <tr class="hover:bg-gray-50">
                     {#if superAdmin}<td class="table-cell text-xs text-emerald-700 font-medium">{getPuskesmasName(t.puskesmas_id)}</td>{/if}
                     <td class="table-cell"><span class="badge badge-gray">{t.category}</span></td>
-                    <td class="table-cell font-medium">{t.name}</td>
-                    <td class="table-cell">{t.clinics?.name || '-'}</td>
+                    <td class="table-cell">
+                      <div class="font-medium text-gray-900">{t.name}</div>
+                      <div class="mt-0.5">
+                        {#if t.catalog_id}
+                          <span class="px-1.5 rounded bg-blue-50 text-blue-700 text-[10px] font-medium border border-blue-200">Katalog</span>
+                        {:else}
+                          <span class="px-1.5 rounded bg-gray-100 text-gray-600 text-[10px] font-medium">Lokal</span>
+                        {/if}
+                      </div>
+                    </td>
+                    <td class="table-cell">{t.clinics?.name || 'Umum'}</td>
                     <td class="table-cell">Rp {t.price?.toLocaleString('id-ID')}</td>
                     <td class="table-cell flex gap-2">
                       <button onclick={() => openEdit(t)} class="text-sm text-blue-600 hover:text-blue-700">Edit</button>
                       <button onclick={() => deleteItem(t)} class="text-sm text-red-600 hover:text-red-700">Hapus</button>
+                    </td>
+                  </tr>
+                {/each}
+              </tbody>
+            </table>
+          </div>
+
+        {:else if activeTab === 'katalog_tarif'}
+          <div class="mb-4">
+            <input
+              type="text"
+              bind:value={tariffCatalogSearch}
+              placeholder="Cari nama tindakan, kategori, kode, atau poli default..."
+              class="input-field max-w-md"
+            />
+          </div>
+          <div class="overflow-x-auto">
+            <table class="w-full">
+              <thead>
+                <tr>
+                  <th class="table-header px-4 py-3 text-left">Kode</th>
+                  <th class="table-header px-4 py-3 text-left">Kategori</th>
+                  <th class="table-header px-4 py-3 text-left">Nama Tindakan / Tarif</th>
+                  <th class="table-header px-4 py-3 text-left">Poli Default</th>
+                  <th class="table-header px-4 py-3 text-left">Tarif Standar</th>
+                  <th class="table-header px-4 py-3 text-left">Aksi</th>
+                </tr>
+              </thead>
+              <tbody class="divide-y divide-gray-100">
+                {#each filteredTariffCatalogs as tc}
+                  <tr class="hover:bg-gray-50">
+                    <td class="table-cell font-mono text-xs text-gray-600">
+                      <div>{tc.code || '-'}</div>
+                      <div class="text-[10px] text-gray-400">{tc.catalog_id}</div>
+                    </td>
+                    <td class="table-cell"><span class="badge badge-gray">{tc.category}</span></td>
+                    <td class="table-cell font-medium">{tc.name}</td>
+                    <td class="table-cell text-xs text-gray-600">{tc.default_clinic_name || 'Umum'}</td>
+                    <td class="table-cell font-medium">Rp {tc.default_price?.toLocaleString('id-ID')}</td>
+                    <td class="table-cell flex flex-wrap gap-2">
+                      <button
+                        onclick={() => openTariffImport(tc)}
+                        class="text-sm font-medium text-emerald-600 hover:text-emerald-700"
+                      >
+                        + Aktifkan ke Puskesmas
+                      </button>
+                      {#if superAdmin}
+                        <button onclick={() => openEdit(tc)} class="text-sm text-blue-600 hover:text-blue-700">Edit</button>
+                        <button onclick={() => deleteItem(tc)} class="text-sm text-red-600 hover:text-red-700">Hapus</button>
+                      {/if}
                     </td>
                   </tr>
                 {/each}
@@ -1148,7 +1359,7 @@
             <div class="pt-3 border-t border-gray-200 space-y-3">
               <label class="flex items-center gap-2 text-sm text-gray-700">
                 <input type="checkbox" bind:checked={form.seed_default_clinics} class="rounded border-gray-300 text-emerald-600 focus:ring-emerald-500" />
-                Isi poli standar otomatis (Poli Umum, Gigi, KIA, Anak, IGD, Lab, Farmasi)
+                Isi poli &amp; tarif standar otomatis (Poli Umum, Gigi, KIA, Anak, IGD, Lab, Farmasi + Tarif Standar)
               </label>
 
               <label class="flex items-center gap-2 text-sm font-medium text-gray-900">
@@ -1323,6 +1534,23 @@
             </select>
           </div>
 
+        {:else if activeTab === 'katalog_tarif'}
+          <div class="grid grid-cols-2 gap-4">
+            <div><label class="label">Kode Tarif (Opsional)</label><input type="text" bind:value={form.code} class="input-field" placeholder="TRF-022" /></div>
+            <div>
+              <label class="label">Kategori *</label>
+              <select bind:value={form.category} class="select-field">
+                {#each TARIFF_TYPES as t}<option value={t}>{t}</option>{/each}
+              </select>
+            </div>
+          </div>
+          <div><label class="label">Nama Tindakan / Tarif *</label><input type="text" bind:value={form.name} class="input-field" /></div>
+          <div><label class="label">Deskripsi</label><input type="text" bind:value={form.description} class="input-field" /></div>
+          <div class="grid grid-cols-2 gap-4">
+            <div><label class="label">Tarif Standar (Rp)</label><input type="number" min="0" bind:value={form.default_price} class="input-field" /></div>
+            <div><label class="label">Poli Default (Opsional)</label><input type="text" bind:value={form.default_clinic_name} class="input-field" placeholder="Contoh: Poli Gigi" /></div>
+          </div>
+
         {:else if activeTab === 'diagnosis'}
           <div><label class="label">Kode ICD</label><input type="text" bind:value={form.code} class="input-field" /></div>
           <div><label class="label">Nama Diagnosis</label><input type="text" bind:value={form.name} class="input-field" /></div>
@@ -1415,6 +1643,68 @@
       <div class="p-6 border-t border-gray-200 flex justify-end gap-3">
         <button onclick={() => (showCatalogImportModal = false)} class="btn-secondary">Batal</button>
         <button onclick={submitCatalogImport} disabled={saving} class="btn-primary">
+          {saving ? 'Menyimpan...' : 'Aktifkan ke Puskesmas'}
+        </button>
+      </div>
+    </div>
+  </div>
+{/if}
+
+{#if showTariffImportModal}
+  <div class="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4" onclick={() => (showTariffImportModal = false)}>
+    <div class="bg-white rounded-2xl shadow-xl max-w-lg w-full max-h-[90vh] overflow-y-auto" onclick={(e) => e.stopPropagation()}>
+      <div class="p-6 border-b border-gray-200 flex items-center justify-between">
+        <div>
+          <h3 class="text-lg font-bold text-gray-900">Aktifkan Tarif dari Katalog Global</h3>
+          <p class="text-xs text-gray-500 mt-0.5">Menyalin tindakan standar ke tarif aktif Puskesmas</p>
+        </div>
+        <button onclick={() => (showTariffImportModal = false)} class="p-2 rounded-lg hover:bg-gray-100" aria-label="Tutup">✕</button>
+      </div>
+      <div class="p-6 space-y-4">
+        {#if errorMsg}
+          <div class="p-3 bg-red-50 border border-red-200 rounded-lg text-sm text-red-600">{errorMsg}</div>
+        {/if}
+
+        {#if superAdmin}
+          <div>
+            <label class="label">Puskesmas Tujuan *</label>
+            <select bind:value={tariffImportForm.puskesmas_id} onchange={onTariffCatalogSelect} class="select-field">
+              {#each puskesmasList as pkm}
+                <option value={pkm.puskesmas_id}>{pkm.name}</option>
+              {/each}
+            </select>
+          </div>
+        {/if}
+
+        <div>
+          <label class="label">Pilih Tarif Katalog Global *</label>
+          <select bind:value={tariffImportForm.catalog_id} onchange={onTariffCatalogSelect} class="select-field">
+            <option value="">-- Pilih Tindakan / Tarif --</option>
+            {#each tariffCatalogs as tc}
+              <option value={tc.catalog_id}>[{tc.category}] {tc.name} — Rp {tc.default_price?.toLocaleString('id-ID')}</option>
+            {/each}
+          </select>
+        </div>
+
+        <div class="grid grid-cols-2 gap-4">
+          <div>
+            <label class="label">Harga di Puskesmas (Rp) *</label>
+            <input type="number" min="0" bind:value={tariffImportForm.price} class="input-field" />
+          </div>
+          <div>
+            <label class="label">Poli Terkait</label>
+            <select bind:value={tariffImportForm.clinic_id} class="select-field">
+              <option value="">Umum</option>
+              {#each tariffImportClinics as c}
+                <option value={c.clinic_id}>{c.name}</option>
+              {/each}
+            </select>
+          </div>
+        </div>
+      </div>
+      <div class="p-6 border-t border-gray-200 flex justify-end gap-3">
+        <button onclick={() => (showTariffImportModal = false)} class="btn-secondary">Batal</button>
+        <button onclick={submitTariffImport} disabled={saving} class="btn-primary">
           {saving ? 'Menyimpan...' : 'Aktifkan ke Puskesmas'}
         </button>
       </div>
