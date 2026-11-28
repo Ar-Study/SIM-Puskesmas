@@ -6,6 +6,7 @@
   import { supabase } from '$lib/supabase';
   import { getCurrentUser, logAudit } from '$lib/auth';
   import { formatDate, formatDateTime, formatCurrency, calculateAge, debounce } from '$lib/utils/helpers';
+  import { fetchVisitInvoice, upsertVisitInvoice } from '$lib/utils/billing';
   import QueueBadge from '$lib/components/QueueBadge.svelte';
 
   let visitId = $derived(page.params.visitId);
@@ -85,19 +86,11 @@
     return false;
   }
 
-  async function syncUnpaidInvoiceTotal(billsList) {
-    if (!invoice || invoice.status !== 'unpaid') return;
-    const totalAmount = billsList.reduce((sum, b) => sum + (b.amount || 0), 0);
-    const discount = invoice.discount || 0;
-    const netAmount = Math.max(0, totalAmount - discount);
-    const { data, error } = await supabase
-      .from('billing_invoices')
-      .update({ total_amount: totalAmount, net_amount: netAmount })
-      .eq('invoice_id', invoice.invoice_id)
-      .select()
-      .single();
-    if (!error && data) {
-      invoice = data;
+  async function syncUnpaidInvoiceTotal() {
+    try {
+      invoice = await fetchVisitInvoice(supabase, visitId);
+    } catch (e) {
+      console.error('Gagal sinkronisasi invoice:', e);
     }
   }
 
@@ -107,9 +100,23 @@
     setTimeout(() => { copiedId = false; }, 2000);
   }
 
-  let totalBiaya = $derived(
-    treatmentBills.reduce((sum, b) => sum + (b.amount || 0), 0)
+  let totalTindakan = $derived(
+    treatmentBills.reduce((sum, b) => sum + Number(b.amount || 0), 0)
   );
+
+  let totalLab = $derived(
+    labOrders
+      .filter(o => o.status !== 'cancelled')
+      .reduce((sum, o) => sum + Number(o.lab_test_catalog?.price || 0), 0)
+  );
+
+  let totalObat = $derived(
+    prescriptions
+      .filter(rx => rx.status !== 'cancelled')
+      .reduce((sum, rx) => sum + (rx.prescription_items || []).reduce((s, i) => s + Number(i.total_price || 0), 0), 0)
+  );
+
+  let totalBiaya = $derived(totalTindakan + totalLab + totalObat);
 
   const tabs = [
     { id: 'asesmen', label: 'Asesmen', icon: 'clipboard-check' },
@@ -212,7 +219,7 @@
     try {
       const { data } = await supabase
         .from('lab_orders')
-        .select('*')
+        .select('*, lab_test_catalog(id, test_name, category, price)')
         .eq('visit_id', visitId)
         .order('order_date', { ascending: false });
 
@@ -269,12 +276,7 @@
 
   async function loadInvoice() {
     try {
-      const { data } = await supabase
-        .from('billing_invoices')
-        .select('*')
-        .eq('visit_id', visitId)
-        .maybeSingle();
-      invoice = data;
+      invoice = await fetchVisitInvoice(supabase, visitId);
     } catch (e) {
       console.error('Gagal memuat invoice:', e);
     }
@@ -297,22 +299,17 @@
 
   async function createInvoice() {
     if (guardInpatientLock()) return;
+    if (invoice) {
+      showToast('Tagihan untuk kunjungan ini sudah tersedia di kasir');
+      return;
+    }
     saving = true;
     try {
       const totalAmount = totalBiaya;
-      const { data, error } = await supabase
-        .from('billing_invoices')
-        .insert({
-          visit_id: visitId,
-          puskesmas_id: visit?.puskesmas_id || profile?.puskesmas_id || null,
-          total_amount: totalAmount,
-          discount: 0,
-          net_amount: totalAmount,
-          status: 'unpaid'
-        })
-        .select()
-        .single();
-      if (error) throw error;
+      const data = await upsertVisitInvoice(supabase, visitId, {
+        puskesmasId: visit?.puskesmas_id || profile?.puskesmas_id || null,
+        totalAmount
+      });
       invoice = data;
       await logAudit('CREATE', 'billing_invoices', data.invoice_id, null, { visit_id: visitId, total_amount: totalAmount });
       showToast('Tagihan berhasil dibuat untuk kasir');
@@ -566,11 +563,12 @@
       const { data, error } = await supabase
         .from('lab_orders')
         .insert(payload)
-        .select()
+        .select('*, lab_test_catalog(id, test_name, category, price)')
         .single();
       if (error) throw error;
 
       labOrders = [data, ...labOrders];
+      await syncUnpaidInvoiceTotal();
       await logAudit('CREATE', 'lab_orders', data.id, null, payload);
       showToast(`Test "${test.test_name}" dipesan`);
     } catch (e) {
@@ -589,6 +587,7 @@
       if (error) throw error;
 
       labOrders = labOrders.map(o => o.id === orderId ? { ...o, status: 'cancelled' } : o);
+      await syncUnpaidInvoiceTotal();
       showToast('Order lab dibatalkan');
     } catch (e) {
       console.error('Gagal batal order lab:', e);
@@ -694,6 +693,7 @@
 
       prescriptionItems = [];
       await loadPrescriptions();
+      await syncUnpaidInvoiceTotal();
       showToast('Resep berhasil dibuat');
     } catch (e) {
       console.error('Gagal buat resep:', e);
@@ -753,7 +753,7 @@
       const updatedBills = [{ ...data, tariff_detail: data.tariffs }, ...treatmentBills];
       treatmentBills = updatedBills;
       billQuantity = 1;
-      await syncUnpaidInvoiceTotal(updatedBills);
+      await syncUnpaidInvoiceTotal();
       await logAudit('CREATE', 'treatment_bills', data.id, null, payload);
       showToast(`Tagihan "${tariff.name}" ditambahkan`);
     } catch (e) {
@@ -773,7 +773,7 @@
 
       const updatedBills = treatmentBills.filter(b => b.id !== recordId);
       treatmentBills = updatedBills;
-      await syncUnpaidInvoiceTotal(updatedBills);
+      await syncUnpaidInvoiceTotal();
       await logAudit('DELETE', 'treatment_bills', recordId);
       showToast('Tagihan dihapus');
     } catch (e) {
@@ -796,34 +796,19 @@
       visit = { ...visit, status_periksa: '1' };
 
       const totalAmount = totalBiaya;
-      const netAmount = totalAmount;
+      const hadInvoice = Boolean(invoice);
+      const invData = await upsertVisitInvoice(supabase, visitId, {
+        puskesmasId: visit?.puskesmas_id || profile?.puskesmas_id || null,
+        totalAmount
+      });
+      invoice = invData;
 
-      const { data: existingInvoice } = await supabase
-        .from('billing_invoices')
-        .select('invoice_id')
-        .eq('visit_id', visitId)
-        .maybeSingle();
-
-      if (!existingInvoice) {
-        const { data: invData, error: invErr } = await supabase
-          .from('billing_invoices')
-          .insert({
-            visit_id: visitId,
-            puskesmas_id: visit?.puskesmas_id || profile?.puskesmas_id || null,
-            total_amount: totalAmount,
-            discount: 0,
-            net_amount: netAmount,
-            status: 'unpaid'
-          })
-          .select()
-          .single();
-         if (invErr) throw invErr;
-         invoice = invData;
-         await logAudit('CREATE', 'billing_invoices', invData?.invoice_id, null, { visit_id: visitId, total_amount: totalAmount });
-       }
+      if (!hadInvoice) {
+        await logAudit('CREATE', 'billing_invoices', invData?.invoice_id, null, { visit_id: visitId, total_amount: totalAmount });
+      }
 
       visit = { ...visit, status_periksa: '1' };
-      showToast('Pasien ditandai sudah diperiksa. Tagihan otomatis dibuat untuk kasir.');
+      showToast('Pasien ditandai sudah diperiksa. Tagihan tersinkronisasi ke kasir.');
     } catch (e) {
       console.error('Gagal update status:', e);
       showToast('Gagal mengubah status: ' + e.message, 'error');
@@ -957,18 +942,18 @@
           {/if}
           {#if !isLockedByInpatient}
             {#if visit.status_periksa === '0'}
-              <button class="btn-success btn-sm" onclick={markAsExamined}>
+              <button class="btn-success btn-sm" onclick={markAsExamined} disabled={saving}>
                 <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
                   <path stroke-linecap="round" stroke-linejoin="round" d="M4.5 12.75l6 6 9-13.5" />
                 </svg>
                 Selesai Periksa
               </button>
             {:else if !invoice}
-              <button class="btn-primary btn-sm" onclick={createInvoice}>
+              <button class="btn-primary btn-sm" onclick={createInvoice} disabled={saving}>
                 <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
                   <path stroke-linecap="round" stroke-linejoin="round" d="M12 9v6m3-3H9" />
                 </svg>
-                Buat Tagihan
+                {saving ? 'Menyimpan...' : 'Buat Tagihan'}
               </button>
             {:else}
               <span class="badge badge-success">
@@ -977,6 +962,15 @@
                 </svg>
                 Sudah Diperiksa
               </span>
+            {/if}
+            {#if invoice}
+              <a
+                href={appPath(`/kasir/${visitId}`)}
+                class="btn-secondary btn-sm bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100 flex items-center gap-1"
+                title="Lihat tagihan di kasir"
+              >
+                Kasir ({invoice.status === 'paid' ? 'Lunas' : formatCurrency(invoice.net_amount ?? totalBiaya)})
+              </a>
             {/if}
           {/if}
           <button class="btn-secondary btn-sm" onclick={() => goto(appPath('/rawat-jalan'))}>
@@ -1664,14 +1658,23 @@
             {/if}
 
             <div>
-              <div class="flex items-center justify-between mb-3">
+              <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 mb-4">
                 <h3 class="text-md font-semibold text-gray-900">Tagihan Tindakan</h3>
-                {#if treatmentBills.length > 0}
-                  <div class="bg-emerald-50 border border-emerald-200 rounded-lg px-4 py-2">
-                    <span class="text-sm text-emerald-700">Total: </span>
-                    <span class="text-lg font-bold text-emerald-800">{formatCurrency(totalBiaya)}</span>
+                <div class="flex flex-wrap items-center gap-2">
+                  <span class="px-3 py-1.5 rounded-lg bg-gray-100 text-xs font-medium text-gray-700">
+                    Tindakan: {formatCurrency(totalTindakan)}
+                  </span>
+                  <span class="px-3 py-1.5 rounded-lg bg-sky-50 text-xs font-medium text-sky-700 border border-sky-200">
+                    Lab: {formatCurrency(totalLab)}
+                  </span>
+                  <span class="px-3 py-1.5 rounded-lg bg-amber-50 text-xs font-medium text-amber-700 border border-amber-200">
+                    Obat: {formatCurrency(totalObat)}
+                  </span>
+                  <div class="bg-emerald-50 border border-emerald-200 rounded-lg px-4 py-1.5">
+                    <span class="text-xs text-emerald-700">Total Kasir: </span>
+                    <span class="text-sm font-bold text-emerald-800">{formatCurrency(totalBiaya)}</span>
                   </div>
-                {/if}
+                </div>
               </div>
 
               {#if treatmentBills.length === 0}

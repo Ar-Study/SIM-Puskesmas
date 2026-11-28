@@ -4,12 +4,15 @@
   import { base } from '$app/paths';
   import { supabase } from '$lib/supabase';
   import { formatDate, formatCurrency } from '$lib/utils/helpers';
+  import { fetchVisitCharges, fetchVisitInvoice, upsertVisitInvoice } from '$lib/utils/billing';
   import QueueBadge from '$lib/components/QueueBadge.svelte';
 
   const visitId = $derived(page.params.visitId);
 
   let visit = $state(null);
   let treatmentBills = $state([]);
+  let labOrders = $state([]);
+  let prescriptions = $state([]);
   let invoice = $state(null);
   let loading = $state(true);
   let saving = $state(false);
@@ -31,50 +34,63 @@
     }, {})
   );
 
-  let totalAmount = $derived(
-    treatmentBills.reduce((sum, b) => sum + (b.amount || 0), 0)
+  let prescriptionItemsList = $derived(
+    prescriptions.flatMap(rx =>
+      (rx.prescription_items || []).map(item => ({
+        ...item,
+        prescriptionStatus: rx.status
+      }))
+    )
   );
 
-  let netAmount = $derived(totalAmount - discount);
+  let treatmentTotal = $derived(
+    treatmentBills.reduce((sum, b) => sum + Number(b.amount || 0), 0)
+  );
+
+  let labTotal = $derived(
+    labOrders.reduce((sum, l) => sum + Number(l.lab_test_catalog?.price || 0), 0)
+  );
+
+  let drugTotal = $derived(
+    prescriptionItemsList.reduce((sum, item) => sum + Number(item.total_price || 0), 0)
+  );
+
+  let totalAmount = $derived(treatmentTotal + labTotal + drugTotal);
+
+  let netAmount = $derived(Math.max(0, totalAmount - Number(discount || 0)));
 
   async function loadData() {
     loading = true;
     try {
-      const [visitRes, billsRes, invoiceRes] = await Promise.all([
+      const [visitRes, charges, invoiceData] = await Promise.all([
         supabase
           .from('patient_visitations')
           .select(`
             *,
-            patients (full_name, no_rm, phone),
+            patients (full_name, no_rm, phone, insurance_number),
             clinics (name),
             employees (full_name)
           `)
           .eq('visit_id', visitId)
           .single(),
-        supabase
-          .from('treatment_bills')
-          .select(`
-            *,
-            tariffs (name, category, price)
-          `)
-          .eq('visit_id', visitId),
-        supabase
-          .from('billing_invoices')
-          .select('*')
-          .eq('visit_id', visitId)
-          .single()
+        fetchVisitCharges(supabase, visitId),
+        fetchVisitInvoice(supabase, visitId)
       ]);
 
       if (visitRes.error) throw visitRes.error;
 
       visit = visitRes.data;
-      treatmentBills = billsRes.data || [];
+      treatmentBills = charges.treatmentBills;
+      labOrders = charges.labOrders;
+      prescriptions = charges.prescriptions;
 
-      if (invoiceRes.data) {
-        invoice = invoiceRes.data;
-        discount = invoice.discount || 0;
-        paymentMethod = invoice.payment_method || 'cash';
-        paymentNote = invoice.payment_note || '';
+      if (invoiceData) {
+        invoice = invoiceData;
+        discount = invoiceData.discount || 0;
+        paymentMethod = invoiceData.payment_method || 'cash';
+        paymentNote = invoiceData.payment_note || '';
+      } else {
+        invoice = null;
       }
     } catch (e) {
       console.error('Gagal memuat data:', e);
@@ -84,36 +100,22 @@
   }
 
   async function saveInvoice() {
+    if (invoice?.status === 'paid') {
+      alert('Tagihan ini sudah lunas.');
+      return;
+    }
     saving = true;
     try {
-      const invoiceData = {
-        visit_id: visitId,
-        total_amount: totalAmount,
-        discount: discount,
-        net_amount: netAmount,
-        status: 'unpaid'
-      };
-
-      if (invoice) {
-        const { error } = await supabase
-          .from('billing_invoices')
-          .update(invoiceData)
-          .eq('invoice_id', invoice.invoice_id);
-        if (error) throw error;
-      } else {
-        const { data, error } = await supabase
-          .from('billing_invoices')
-          .insert(invoiceData)
-          .select()
-          .single();
-        if (error) throw error;
-        invoice = data;
-      }
+      invoice = await upsertVisitInvoice(supabase, visitId, {
+        puskesmasId: visit?.puskesmas_id,
+        totalAmount,
+        discount: Number(discount || 0)
+      });
 
       alert('Tagihan berhasil disimpan!');
     } catch (e) {
       console.error('Gagal menyimpan:', e);
-      alert('Terjadi kesalahan');
+      alert('Terjadi kesalahan: ' + (e.message || 'gagal menyimpan tagihan'));
     } finally {
       saving = false;
     }
@@ -130,6 +132,9 @@
       const { error } = await supabase
         .from('billing_invoices')
         .update({
+          total_amount: totalAmount,
+          discount: Number(discount || 0),
+          net_amount: netAmount,
           status: 'paid',
           paid_amount: netAmount,
           payment_method: paymentMethod,
@@ -239,29 +244,78 @@
 
     <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
       <div class="lg:col-span-2 space-y-6">
-        <div class="card">
-          <h3 class="text-lg font-semibold text-gray-900 mb-4">Rincian Tagihan</h3>
-          {#if Object.keys(groupedBills).length === 0}
+        <div class="card space-y-6">
+          <h3 class="text-lg font-semibold text-gray-900">Rincian Tagihan</h3>
+          {#if Object.keys(groupedBills).length === 0 && labOrders.length === 0 && prescriptionItemsList.length === 0}
             <div class="text-center py-8 text-gray-400">
-              <p>Belum ada tagihan tindakan</p>
+              <p>Belum ada tagihan tindakan, lab, atau obat</p>
             </div>
           {:else}
-            {#each Object.entries(groupedBills) as [category, bills]}
-              <div class="mb-4">
-                <h4 class="text-sm font-semibold text-gray-700 bg-gray-50 px-3 py-2 rounded-lg mb-2">{category}</h4>
-                <div class="space-y-1">
-                  {#each bills as bill}
-                    <div class="flex items-center justify-between px-3 py-2">
+            {#if Object.keys(groupedBills).length > 0}
+              <div>
+                <h4 class="text-xs font-bold uppercase tracking-wider text-emerald-700 mb-2">Tindakan & Layanan</h4>
+                {#each Object.entries(groupedBills) as [category, bills]}
+                  <div class="mb-3">
+                    <h5 class="text-sm font-semibold text-gray-700 bg-gray-50 px-3 py-2 rounded-lg mb-2">{category}</h5>
+                    <div class="space-y-1">
+                      {#each bills as bill}
+                        <div class="flex items-center justify-between px-3 py-2">
+                          <div>
+                            <p class="text-sm font-medium text-gray-700">{bill.tariffs?.name || bill.description || '-'}</p>
+                            <p class="text-xs text-gray-500">{bill.quantity} x {formatCurrency(bill.unit_price)}</p>
+                          </div>
+                          <span class="text-sm font-semibold">{formatCurrency(bill.amount)}</span>
+                        </div>
+                      {/each}
+                    </div>
+                  </div>
+                {/each}
+              </div>
+            {/if}
+
+            {#if labOrders.length > 0}
+              <div>
+                <h4 class="text-xs font-bold uppercase tracking-wider text-sky-700 mb-2">Pemeriksaan Laboratorium</h4>
+                <div class="bg-gray-50 rounded-lg divide-y divide-gray-100">
+                  {#each labOrders as lab}
+                    <div class="flex items-center justify-between px-3 py-2.5">
                       <div>
-                        <p class="text-sm font-medium text-gray-700">{bill.tariffs?.name || bill.description || '-'}</p>
-                        <p class="text-xs text-gray-500">{bill.quantity} x {formatCurrency(bill.unit_price)}</p>
+                        <p class="text-sm font-medium text-gray-700">{lab.test_name}</p>
+                        <p class="text-xs text-gray-500">
+                          {lab.category || 'Laboratorium'} &bull;
+                          {lab.status === 'completed' ? 'Selesai' : lab.status === 'in_progress' ? 'Diproses' : 'Dipesan'}
+                        </p>
                       </div>
-                      <span class="text-sm font-semibold">{formatCurrency(bill.amount)}</span>
+                      <span class="text-sm font-semibold">{formatCurrency(lab.lab_test_catalog?.price || 0)}</span>
                     </div>
                   {/each}
                 </div>
               </div>
-            {/each}
+            {/if}
+
+            {#if prescriptionItemsList.length > 0}
+              <div>
+                <h4 class="text-xs font-bold uppercase tracking-wider text-amber-700 mb-2">Farmasi / Obat</h4>
+                <div class="bg-gray-50 rounded-lg divide-y divide-gray-100">
+                  {#each prescriptionItemsList as item}
+                    <div class="flex items-center justify-between px-3 py-2.5">
+                      <div>
+                        <p class="text-sm font-medium text-gray-700">
+                          {item.drugs?.name || item.drug_id}
+                          <span class="text-xs text-gray-500 ml-1">
+                            ({item.prescriptionStatus === 'dispensed' ? 'Sudah Diambil' : 'Menunggu Farmasi'})
+                          </span>
+                        </p>
+                        <p class="text-xs text-gray-500">
+                          {item.quantity} {item.drugs?.unit || ''} x {formatCurrency(item.unit_price || item.drugs?.sell_price || 0)}
+                        </p>
+                      </div>
+                      <span class="text-sm font-semibold">{formatCurrency(item.total_price)}</span>
+                    </div>
+                  {/each}
+                </div>
+              </div>
+            {/if}
           {/if}
         </div>
       </div>
@@ -270,9 +324,21 @@
         <div class="card">
           <h3 class="text-lg font-semibold text-gray-900 mb-4">Ringkasan</h3>
           <div class="space-y-3">
-            <div class="flex justify-between">
+            <div class="flex justify-between text-sm">
+              <span class="text-gray-500">Tindakan</span>
+              <span class="font-medium">{formatCurrency(treatmentTotal)}</span>
+            </div>
+            <div class="flex justify-between text-sm">
+              <span class="text-gray-500">Laboratorium</span>
+              <span class="font-medium">{formatCurrency(labTotal)}</span>
+            </div>
+            <div class="flex justify-between text-sm">
+              <span class="text-gray-500">Farmasi / Obat</span>
+              <span class="font-medium">{formatCurrency(drugTotal)}</span>
+            </div>
+            <div class="pt-2 border-t border-gray-100 flex justify-between">
               <span class="text-sm text-gray-500">Subtotal</span>
-              <span class="text-sm font-medium">{formatCurrency(totalAmount)}</span>
+              <span class="text-sm font-semibold">{formatCurrency(totalAmount)}</span>
             </div>
             <div class="flex items-center justify-between gap-2">
               <span class="text-sm text-gray-500">Diskon</span>
@@ -280,7 +346,8 @@
                 type="number"
                 bind:value={discount}
                 min="0"
-                class="w-32 px-2 py-1 text-sm text-right rounded-lg border border-gray-300 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                disabled={invoice?.status === 'paid'}
+                class="w-32 px-2 py-1 text-sm text-right rounded-lg border border-gray-300 focus:outline-none focus:ring-2 focus:ring-emerald-500 disabled:bg-gray-100"
               />
             </div>
             <div class="pt-3 border-t border-gray-200 flex justify-between">
@@ -288,11 +355,13 @@
               <span class="text-lg font-bold text-emerald-600">{formatCurrency(netAmount)}</span>
             </div>
           </div>
-          <div class="mt-4 space-y-3">
-            <button onclick={saveInvoice} disabled={saving} class="w-full btn-secondary">
-              {saving ? 'Menyimpan...' : 'Simpan Tagihan'}
-            </button>
-          </div>
+          {#if invoice?.status !== 'paid'}
+            <div class="mt-4 space-y-3">
+              <button onclick={saveInvoice} disabled={saving} class="w-full btn-secondary">
+                {saving ? 'Menyimpan...' : 'Simpan Tagihan'}
+              </button>
+            </div>
+          {/if}
         </div>
 
         {#if invoice?.status !== 'paid'}
