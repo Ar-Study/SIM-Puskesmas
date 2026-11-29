@@ -6,6 +6,7 @@ export const ROLES = {
   perawat: 'Perawat',
   apoteker: 'Apoteker',
   lab_teknis: 'Lab Teknis',
+  radiologi: 'Radiologi',
   kasir: 'Kasir',
   bidan: 'Bidan'
 };
@@ -17,9 +18,17 @@ export const PUSKESMAS_ROLES = {
   perawat: 'Perawat',
   apoteker: 'Apoteker',
   lab_teknis: 'Lab Teknis',
+  radiologi: 'Radiologi',
   kasir: 'Kasir',
   bidan: 'Bidan'
 };
+
+export const IGD_TRIAGE_LEVELS = [
+  { value: 'merah', label: 'Merah — Resusitasi / Emergensi', short: 'Merah (Emergensi)', badgeClass: 'bg-red-100 text-red-800 border-red-300', dotClass: 'bg-red-600' },
+  { value: 'kuning', label: 'Kuning — Urgensi / Mendesak', short: 'Kuning (Urgensi)', badgeClass: 'bg-amber-100 text-amber-800 border-amber-300', dotClass: 'bg-amber-500' },
+  { value: 'hijau', label: 'Hijau — Non-Urgensi', short: 'Hijau (Non-Urgensi)', badgeClass: 'bg-emerald-100 text-emerald-800 border-emerald-300', dotClass: 'bg-emerald-500' },
+  { value: 'hitam', label: 'Hitam — DOA / Meninggal', short: 'Hitam (DOA)', badgeClass: 'bg-gray-200 text-gray-800 border-gray-400', dotClass: 'bg-gray-700' }
+];
 
 export const VISIT_TYPES = {
   rawat_jalan: 'Rawat Jalan',

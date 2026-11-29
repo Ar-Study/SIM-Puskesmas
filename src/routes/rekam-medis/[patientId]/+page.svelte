@@ -40,6 +40,7 @@
               *,
               lab_analysis (*)
             ),
+            radiology_orders (*),
             prescriptions (
               *,
               employees (full_name),
@@ -379,6 +380,31 @@
                                   </div>
                                 {/each}
                               </div>
+                            {/if}
+                          </div>
+                        {/each}
+                      </div>
+                    </div>
+                  {/if}
+
+                  <!-- Radiologi -->
+                  {#if visit.radiology_orders && visit.radiology_orders.length > 0}
+                    <div>
+                      <h4 class="text-sm font-semibold text-gray-800 mb-2">Pemeriksaan Radiologi</h4>
+                      <div class="space-y-2">
+                        {#each visit.radiology_orders as ro}
+                          <div class="bg-white rounded-lg border border-gray-200 p-3 text-xs space-y-1">
+                            <div class="flex items-center justify-between">
+                              <span class="font-semibold text-gray-800">{ro.test_name} <span class="text-gray-400 font-normal">({ro.modality || ro.category || 'Radiologi'})</span></span>
+                              <span class="badge {ro.status === 'completed' ? 'badge-success' : ro.status === 'cancelled' ? 'badge-danger' : 'badge-warning'}">
+                                {ro.status === 'completed' ? 'Selesai' : ro.status === 'cancelled' ? 'Batal' : 'Proses'}
+                              </span>
+                            </div>
+                            {#if ro.findings}
+                              <p class="text-gray-700"><span class="font-semibold">Bacaan:</span> {ro.findings}</p>
+                            {/if}
+                            {#if ro.impression}
+                              <p class="text-indigo-700 font-medium"><span class="font-semibold">Kesan:</span> {ro.impression}</p>
                             {/if}
                           </div>
                         {/each}

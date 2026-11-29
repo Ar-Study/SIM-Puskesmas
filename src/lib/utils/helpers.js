@@ -79,3 +79,17 @@ export function debounce(fn, delay = 300) {
     timer = setTimeout(() => fn(...args), delay);
   };
 }
+
+export function isIgdClinic(clinic) {
+  if (!clinic) return false;
+  return (
+    clinic.clinic_id === 'POL-IGD' ||
+    String(clinic.kd_poli_bpjs || '').toUpperCase() === 'IGD' ||
+    String(clinic.name || '').toUpperCase().includes('IGD')
+  );
+}
+
+export function isIgdVisit(visit) {
+  if (!visit) return false;
+  return visit.visit_type === 'igd' || isIgdClinic(visit.clinics || { clinic_id: visit.clinic_id });
+}

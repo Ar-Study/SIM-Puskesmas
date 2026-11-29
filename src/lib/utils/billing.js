@@ -1,6 +1,7 @@
 /**
- * Shared visit billing helpers for Kasir & Rawat Jalan.
- * Combines Tindakan (treatment_bills), Laboratorium (lab_orders), and Farmasi (prescriptions).
+ * Shared visit billing helpers for Kasir & Rawat Jalan / IGD.
+ * Combines Tindakan (treatment_bills), Laboratorium (lab_orders),
+ * Radiologi (radiology_orders), and Farmasi (prescriptions).
  */
 
 /**
@@ -9,7 +10,7 @@
  * @param {string} visitId
  */
 export async function fetchVisitCharges(supabase, visitId) {
-  const [billsRes, labRes, rxRes] = await Promise.all([
+  const [billsRes, labRes, radRes, rxRes] = await Promise.all([
     supabase
       .from('treatment_bills')
       .select('*, tariffs(name, category, price)')
@@ -18,6 +19,12 @@ export async function fetchVisitCharges(supabase, visitId) {
     supabase
       .from('lab_orders')
       .select('*, lab_test_catalog(id, test_name, category, price)')
+      .eq('visit_id', visitId)
+      .neq('status', 'cancelled')
+      .order('order_date', { ascending: false }),
+    supabase
+      .from('radiology_orders')
+      .select('*, radiology_test_catalog(id, test_name, modality, category, price)')
       .eq('visit_id', visitId)
       .neq('status', 'cancelled')
       .order('order_date', { ascending: false }),
@@ -31,14 +38,17 @@ export async function fetchVisitCharges(supabase, visitId) {
 
   if (billsRes.error) throw billsRes.error;
   if (labRes.error) throw labRes.error;
+  if (radRes.error) throw radRes.error;
   if (rxRes.error) throw rxRes.error;
 
   const treatmentBills = billsRes.data || [];
   const labOrders = labRes.data || [];
+  const radiologyOrders = radRes.data || [];
   const prescriptions = rxRes.data || [];
 
   const treatmentTotal = treatmentBills.reduce((sum, b) => sum + Number(b.amount || 0), 0);
   const labTotal = labOrders.reduce((sum, l) => sum + Number(l.lab_test_catalog?.price || 0), 0);
+  const radiologyTotal = radiologyOrders.reduce((sum, r) => sum + Number(r.radiology_test_catalog?.price || 0), 0);
   const drugTotal = prescriptions.reduce(
     (sum, rx) => sum + (rx.prescription_items || []).reduce((s, item) => s + Number(item.total_price || 0), 0),
     0
@@ -47,11 +57,13 @@ export async function fetchVisitCharges(supabase, visitId) {
   return {
     treatmentBills,
     labOrders,
+    radiologyOrders,
     prescriptions,
     treatmentTotal,
     labTotal,
+    radiologyTotal,
     drugTotal,
-    grandTotal: treatmentTotal + labTotal + drugTotal
+    grandTotal: treatmentTotal + labTotal + radiologyTotal + drugTotal
   };
 }
 

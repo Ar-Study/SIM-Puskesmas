@@ -2,7 +2,7 @@
   import { goto } from '$app/navigation';
   import { base } from '$app/paths';
   import { supabase } from '$lib/supabase';
-  import { formatDate } from '$lib/utils/helpers';
+  import { formatDate, isIgdClinic, isIgdVisit } from '$lib/utils/helpers';
   import { STATUS_PERIKSA } from '$lib/utils/constants';
   import QueueBadge from '$lib/components/QueueBadge.svelte';
 
@@ -55,7 +55,7 @@
   let stats = $derived({
     waiting: visits.filter(v => v.status_periksa === '0').length,
     done: visits.filter(v => v.status_periksa === '1').length,
-    igd: visits.filter(v => v.clinic_id === 'POL-IGD' || v.clinics?.kd_poli_bpjs === 'IGD' || v.visit_type === 'igd').length,
+    igd: visits.filter(v => isIgdVisit(v)).length,
     ranap: visits.filter(v => v.inpatient_admissions && v.inpatient_admissions.some(a => a.status === 'admitted')).length,
     total: visits.length
   });
@@ -169,15 +169,16 @@
     </button>
     {#each clinics as clinic}
       {@const countInClinic = visits.filter(v => v.clinic_id === clinic.clinic_id).length}
+      {@const clinicIsIgd = isIgdClinic(clinic)}
       <button
         type="button"
         class="px-3.5 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap transition-colors border flex items-center gap-1.5
           {selectedClinic === clinic.clinic_id
-            ? (clinic.clinic_id === 'POL-IGD' ? 'bg-red-600 text-white border-red-600 shadow-sm' : 'bg-emerald-600 text-white border-emerald-600 shadow-sm')
-            : (clinic.clinic_id === 'POL-IGD' ? 'bg-red-50 text-red-700 border-red-200 hover:bg-red-100' : 'bg-white text-gray-700 border-gray-200 hover:bg-gray-50')}"
+            ? (clinicIsIgd ? 'bg-red-600 text-white border-red-600 shadow-sm' : 'bg-emerald-600 text-white border-emerald-600 shadow-sm')
+            : (clinicIsIgd ? 'bg-red-50 text-red-700 border-red-200 hover:bg-red-100' : 'bg-white text-gray-700 border-gray-200 hover:bg-gray-50')}"
         onclick={() => selectedClinic = clinic.clinic_id}
       >
-        {#if clinic.clinic_id === 'POL-IGD'}
+        {#if clinicIsIgd}
           <span class="w-2 h-2 rounded-full bg-red-400"></span>
         {/if}
         {clinic.name}
@@ -263,7 +264,7 @@
           </thead>
           <tbody class="divide-y divide-gray-100">
             {#each filteredVisits as visit}
-              {@const isIgd = visit.clinic_id === 'POL-IGD' || visit.visit_type === 'igd'}
+              {@const isIgd = isIgdVisit(visit)}
               {@const activeAdmission = visit.inpatient_admissions?.find(a => a.status === 'admitted')}
               {@const dischargedAdmission = visit.inpatient_admissions?.find(a => a.status === 'discharged')}
               {@const latestAdmission = activeAdmission || dischargedAdmission || visit.inpatient_admissions?.[0]}

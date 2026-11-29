@@ -38,10 +38,12 @@
       items: [
         { label: "Antrian Mandiri (APM)", href: "/apm", icon: "tablet", keywords: "kiosk antrean" },
         { label: "Registrasi Pasien", href: "/registrasi", icon: "clipboard-plus", keywords: "daftar pasien kunjungan" },
-        { label: "Rawat Jalan / IGD", href: "/rawat-jalan", icon: "stethoscope", keywords: "poli periksa cppt diagnosis" },
+        { label: "IGD / Gawat Darurat", href: "/igd", icon: "siren", keywords: "gawat darurat triase emergensi igd" },
+        { label: "Rawat Jalan / Poli", href: "/rawat-jalan", icon: "stethoscope", keywords: "poli periksa cppt diagnosis" },
         { label: "Rekam Medis", href: "/rekam-medis", icon: "file-text", keywords: "rme riwayat medis" },
         { label: "Rawat Inap", href: "/rawat-inap", icon: "hospital-bed", keywords: "ranap bangsal bed admisi" },
         { label: "Laboratorium", href: "/laboratorium", icon: "flask-conical", keywords: "lab sampel hasil" },
+        { label: "Radiologi", href: "/radiologi", icon: "scan", keywords: "rontgen xray usg ekg radiologi pencitraan" },
         { label: "Farmasi", href: "/farmasi", icon: "pill", keywords: "obat resep apotek stok" },
         { label: "Kasir / Billing", href: "/kasir", icon: "receipt", keywords: "tagihan bayar invoice" },
       ],
@@ -381,6 +383,10 @@
                             <svg class="w-[17px] h-[17px]" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.75"><path stroke-linecap="round" stroke-linejoin="round" d="M9 17.25v1.007a3 3 0 0 1-.879 2.122L7.5 21h9l-.621-.621A3 3 0 0 1 15 18.257V17.25m6-12V15a2.25 2.25 0 0 1-2.25 2.25H5.25A2.25 2.25 0 0 1 3 15V5.25m18 0A2.25 2.25 0 0 0 18.75 3H5.25A2.25 2.25 0 0 0 3 5.25m18 0V12a2.25 2.25 0 0 1-2.25 2.25H5.25A2.25 2.25 0 0 1 3 12V5.25" /></svg>
                           {:else if item.icon === "flask-conical"}
                             <svg class="w-[17px] h-[17px]" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.75"><path stroke-linecap="round" stroke-linejoin="round" d="M9.75 3.104v5.714a2.25 2.25 0 0 1-.659 1.591L5 14.5M9.75 3.104c-.251.023-.501.05-.75.082m.75-.082a24.301 24.301 0 0 1 4.5 0m0 0v5.714c0 .597.237 1.17.659 1.591L19.8 15.3M14.25 3.104c.251.023.501.05.75.082M19.8 15.3l-1.57.393A9.065 9.065 0 0 1 12 15a9.065 9.065 0 0 0-6.23.693L5 14.5m14.8.8 1.402 1.402c1.232 1.232.65 3.318-1.067 3.611A48.309 48.309 0 0 1 12 21c-2.773 0-5.491-.235-8.135-.687-1.718-.293-2.3-2.379-1.067-3.61L5 14.5" /></svg>
+                          {:else if item.icon === "siren"}
+                            <svg class="w-[17px] h-[17px]" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.75"><path stroke-linecap="round" stroke-linejoin="round" d="M12 9v3.75m0-10.036A11.959 11.959 0 0 1 3.598 6 11.99 11.99 0 0 0 3 9.75c0 5.592 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.31-.21-2.57-.598-3.75h-.152c-3.196 0-6.1-1.25-8.25-3.286ZM12 15.75h.007v.008H12v-.008Z" /></svg>
+                          {:else if item.icon === "scan"}
+                            <svg class="w-[17px] h-[17px]" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.75"><path stroke-linecap="round" stroke-linejoin="round" d="M7.5 3.75H6A2.25 2.25 0 0 0 3.75 6v1.5M16.5 3.75H18A2.25 2.25 0 0 1 20.25 6v1.5m0 9V18A2.25 2.25 0 0 1 18 20.25h-1.5m-9 0H6A2.25 2.25 0 0 1 3.75 18v-1.5M15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0Z" /></svg>
                           {:else if item.icon === "pill"}
                             <svg class="w-[17px] h-[17px]" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.75"><path stroke-linecap="round" stroke-linejoin="round" d="M19.5 12c0-1.232-.046-2.453-.138-3.662a4.006 4.006 0 0 0-3.7-3.7 48.678 48.678 0 0 0-7.324 0 4.006 4.006 0 0 0-3.7 3.7c-.017.22-.032.441-.046.662M19.5 12l3-3m-3 3-3-3m-12 3c0 1.232.046 2.453.138 3.662a4.006 4.006 0 0 0 3.7 3.7 48.656 48.656 0 0 0 7.324 0 4.006 4.006 0 0 0 3.7-3.7c.017-.22.032-.441.046-.662M4.5 12l3 3m-3-3-3 3" /></svg>
                           {:else if item.icon === "receipt"}

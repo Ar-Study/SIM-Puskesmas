@@ -12,6 +12,7 @@
   let visit = $state(null);
   let treatmentBills = $state([]);
   let labOrders = $state([]);
+  let radiologyOrders = $state([]);
   let prescriptions = $state([]);
   let invoice = $state(null);
   let loading = $state(true);
@@ -51,11 +52,15 @@
     labOrders.reduce((sum, l) => sum + Number(l.lab_test_catalog?.price || 0), 0)
   );
 
+  let radiologyTotal = $derived(
+    radiologyOrders.reduce((sum, r) => sum + Number(r.radiology_test_catalog?.price || 0), 0)
+  );
+
   let drugTotal = $derived(
     prescriptionItemsList.reduce((sum, item) => sum + Number(item.total_price || 0), 0)
   );
 
-  let totalAmount = $derived(treatmentTotal + labTotal + drugTotal);
+  let totalAmount = $derived(treatmentTotal + labTotal + radiologyTotal + drugTotal);
 
   let netAmount = $derived(Math.max(0, totalAmount - Number(discount || 0)));
 
@@ -82,6 +87,7 @@
       visit = visitRes.data;
       treatmentBills = charges.treatmentBills;
       labOrders = charges.labOrders;
+      radiologyOrders = charges.radiologyOrders;
       prescriptions = charges.prescriptions;
 
       if (invoiceData) {
@@ -246,9 +252,9 @@
       <div class="lg:col-span-2 space-y-6">
         <div class="card space-y-6">
           <h3 class="text-lg font-semibold text-gray-900">Rincian Tagihan</h3>
-          {#if Object.keys(groupedBills).length === 0 && labOrders.length === 0 && prescriptionItemsList.length === 0}
+          {#if Object.keys(groupedBills).length === 0 && labOrders.length === 0 && radiologyOrders.length === 0 && prescriptionItemsList.length === 0}
             <div class="text-center py-8 text-gray-400">
-              <p>Belum ada tagihan tindakan, lab, atau obat</p>
+              <p>Belum ada tagihan tindakan, lab, radiologi, atau obat</p>
             </div>
           {:else}
             {#if Object.keys(groupedBills).length > 0}
@@ -293,6 +299,26 @@
               </div>
             {/if}
 
+            {#if radiologyOrders.length > 0}
+              <div>
+                <h4 class="text-xs font-bold uppercase tracking-wider text-indigo-700 mb-2">Pemeriksaan Radiologi</h4>
+                <div class="bg-gray-50 rounded-lg divide-y divide-gray-100">
+                  {#each radiologyOrders as rad}
+                    <div class="flex items-center justify-between px-3 py-2.5">
+                      <div>
+                        <p class="text-sm font-medium text-gray-700">{rad.test_name}</p>
+                        <p class="text-xs text-gray-500">
+                          {rad.modality || rad.category || 'Radiologi'} &bull;
+                          {rad.status === 'completed' ? 'Selesai' : rad.status === 'in_progress' ? 'Diproses' : 'Dipesan'}
+                        </p>
+                      </div>
+                      <span class="text-sm font-semibold">{formatCurrency(rad.radiology_test_catalog?.price || 0)}</span>
+                    </div>
+                  {/each}
+                </div>
+              </div>
+            {/if}
+
             {#if prescriptionItemsList.length > 0}
               <div>
                 <h4 class="text-xs font-bold uppercase tracking-wider text-amber-700 mb-2">Farmasi / Obat</h4>
@@ -331,6 +357,10 @@
             <div class="flex justify-between text-sm">
               <span class="text-gray-500">Laboratorium</span>
               <span class="font-medium">{formatCurrency(labTotal)}</span>
+            </div>
+            <div class="flex justify-between text-sm">
+              <span class="text-gray-500">Radiologi</span>
+              <span class="font-medium">{formatCurrency(radiologyTotal)}</span>
             </div>
             <div class="flex justify-between text-sm">
               <span class="text-gray-500">Farmasi / Obat</span>

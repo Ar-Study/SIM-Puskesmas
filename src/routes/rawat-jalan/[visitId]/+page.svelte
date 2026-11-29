@@ -5,7 +5,8 @@
   import { onMount } from 'svelte';
   import { supabase } from '$lib/supabase';
   import { getCurrentUser, logAudit } from '$lib/auth';
-  import { formatDate, formatDateTime, formatCurrency, calculateAge, debounce } from '$lib/utils/helpers';
+  import { formatDate, formatDateTime, formatCurrency, calculateAge, debounce, isIgdVisit } from '$lib/utils/helpers';
+  import { IGD_TRIAGE_LEVELS } from '$lib/utils/constants';
   import { fetchVisitInvoice, upsertVisitInvoice } from '$lib/utils/billing';
   import QueueBadge from '$lib/components/QueueBadge.svelte';
 
@@ -55,6 +56,15 @@
   let labSearchResults = $state([]);
   let searchingLab = $state(false);
 
+  // Radiologi
+  let radiologyOrders = $state([]);
+  let radiologyCatalog = $state([]);
+  let radiologySearch = $state('');
+  let radiologyResults = $state([]);
+  let searchingRadiology = $state(false);
+  let radiologyIndication = $state('');
+  let triageSaving = $state(false);
+
   // Resep
   let prescriptions = $state([]);
   let drugSearch = $state('');
@@ -77,6 +87,7 @@
   let admission = $state(null);
   let copiedId = $state(false);
   let isLockedByInpatient = $derived(Boolean(admission) || visit?.status_keluar === '1');
+  let isIgd = $derived(isIgdVisit(visit));
 
   function guardInpatientLock() {
     if (isLockedByInpatient) {
@@ -110,19 +121,26 @@
       .reduce((sum, o) => sum + Number(o.lab_test_catalog?.price || 0), 0)
   );
 
+  let totalRadiologi = $derived(
+    radiologyOrders
+      .filter(o => o.status !== 'cancelled')
+      .reduce((sum, o) => sum + Number(o.radiology_test_catalog?.price || 0), 0)
+  );
+
   let totalObat = $derived(
     prescriptions
       .filter(rx => rx.status !== 'cancelled')
       .reduce((sum, rx) => sum + (rx.prescription_items || []).reduce((s, i) => s + Number(i.total_price || 0), 0), 0)
   );
 
-  let totalBiaya = $derived(totalTindakan + totalLab + totalObat);
+  let totalBiaya = $derived(totalTindakan + totalLab + totalRadiologi + totalObat);
 
   const tabs = [
     { id: 'asesmen', label: 'Asesmen', icon: 'clipboard-check' },
     { id: 'cppt', label: 'CPPT', icon: 'file-text' },
     { id: 'diagnosis', label: 'Diagnosis', icon: 'search' },
     { id: 'lab', label: 'Laboratorium', icon: 'flask' },
+    { id: 'radiologi', label: 'Radiologi', icon: 'scan' },
     { id: 'resep', label: 'Resep', icon: 'pill' },
     { id: 'tagihan', label: 'Tagihan', icon: 'receipt' }
   ];
@@ -243,6 +261,53 @@
     }
   }
 
+  async function loadRadiologyOrders() {
+    try {
+      const { data } = await supabase
+        .from('radiology_orders')
+        .select('*, radiology_test_catalog(id, test_name, modality, category, price)')
+        .eq('visit_id', visitId)
+        .order('order_date', { ascending: false });
+
+      radiologyOrders = data || [];
+    } catch (e) {
+      console.error('Gagal memuat order radiologi:', e);
+    }
+  }
+
+  async function loadRadiologyCatalog() {
+    try {
+      const { data } = await supabase
+        .from('radiology_test_catalog')
+        .select('*')
+        .eq('is_active', true)
+        .order('modality')
+        .order('test_name');
+
+      radiologyCatalog = data || [];
+    } catch (e) {
+      console.error('Gagal memuat katalog radiologi:', e);
+    }
+  }
+
+  async function updateTriageLevel(level) {
+    if (guardInpatientLock()) return;
+    triageSaving = true;
+    try {
+      const { error } = await supabase
+        .from('patient_visitations')
+        .update({ triage_level: level, updated_at: new Date().toISOString() })
+        .eq('visit_id', visitId);
+      if (error) throw error;
+      visit = { ...visit, triage_level: level };
+      showToast('Prioritas triase IGD diperbarui');
+    } catch (e) {
+      showToast('Gagal memperbarui triase: ' + e.message, 'error');
+    } finally {
+      triageSaving = false;
+    }
+  }
+
   async function loadPrescriptions() {
     try {
       const { data } = await supabase
@@ -344,6 +409,8 @@
       loadDiagnoses(),
       loadLabOrders(),
       loadLabCatalog(),
+      loadRadiologyOrders(),
+      loadRadiologyCatalog(),
       loadPrescriptions(),
       loadTreatmentBills(),
       loadInvoice(),
@@ -580,18 +647,120 @@
   async function cancelLabOrder(orderId) {
     if (guardInpatientLock()) return;
     try {
-      const { error } = await supabase
-        .from('lab_orders')
-        .update({ status: 'cancelled' })
-        .eq('id', orderId);
+      const targetOrder = labOrders.find(o => o.id === orderId);
+      if (targetOrder && targetOrder.status === 'ordered') {
+        const { error } = await supabase
+          .from('lab_orders')
+          .delete()
+          .eq('id', orderId);
+        if (error) throw error;
+
+        labOrders = labOrders.filter(o => o.id !== orderId);
+        await logAudit('DELETE', 'lab_orders', orderId);
+        await syncUnpaidInvoiceTotal();
+        showToast('Order lab dihapus dari daftar');
+      } else {
+        const { error } = await supabase
+          .from('lab_orders')
+          .update({ status: 'cancelled' })
+          .eq('id', orderId);
+        if (error) throw error;
+
+        labOrders = labOrders.map(o => o.id === orderId ? { ...o, status: 'cancelled' } : o);
+        await syncUnpaidInvoiceTotal();
+        showToast('Order lab dibatalkan');
+      }
+    } catch (e) {
+      console.error('Gagal hapus/batal order lab:', e);
+      showToast('Gagal menghapus order lab: ' + (e.message || 'akses ditolak'), 'error');
+    }
+  }
+
+  // === RADIOLOGI ===
+  const searchRadiologyTests = debounce(async (q) => {
+    if (!q || q.length < 1) { radiologyResults = []; return; }
+    searchingRadiology = true;
+    try {
+      const { data } = await supabase
+        .from('radiology_test_catalog')
+        .select('*')
+        .eq('is_active', true)
+        .or(`test_name.ilike.%${q}%,modality.ilike.%${q}%,category.ilike.%${q}%`)
+        .limit(20);
+      radiologyResults = data || [];
+    } catch (e) {
+      console.error('Gagal cari pemeriksaan radiologi:', e);
+    } finally {
+      searchingRadiology = false;
+    }
+  }, 400);
+
+  function handleRadiologySearch(e) {
+    radiologySearch = e.target.value;
+    searchRadiologyTests(radiologySearch);
+  }
+
+  async function orderRadiologyTest(test) {
+    if (guardInpatientLock()) return;
+    try {
+      const payload = {
+        visit_id: visitId,
+        catalog_id: test.id,
+        test_name: test.test_name,
+        modality: test.modality || 'X-Ray',
+        category: test.category || null,
+        clinical_indication: radiologyIndication?.trim() || null,
+        notes: '',
+        created_by: profile?.profilePersisted ? profile?.id : null
+      };
+
+      const { data, error } = await supabase
+        .from('radiology_orders')
+        .insert(payload)
+        .select('*, radiology_test_catalog(id, test_name, modality, category, price)')
+        .single();
       if (error) throw error;
 
-      labOrders = labOrders.map(o => o.id === orderId ? { ...o, status: 'cancelled' } : o);
+      radiologyOrders = [data, ...radiologyOrders];
+      radiologyIndication = '';
       await syncUnpaidInvoiceTotal();
-      showToast('Order lab dibatalkan');
+      await logAudit('CREATE', 'radiology_orders', data.id, null, payload);
+      showToast(`Pemeriksaan "${test.test_name}" dipesan ke Radiologi`);
     } catch (e) {
-      console.error('Gagal batal order lab:', e);
-      showToast('Gagal membatalkan order', 'error');
+      console.error('Gagal order radiologi:', e);
+      showToast('Gagal memesan pemeriksaan radiologi: ' + (e.message || ''), 'error');
+    }
+  }
+
+  async function removeRadiologyOrder(orderId) {
+    if (guardInpatientLock()) return;
+    try {
+      const targetOrder = radiologyOrders.find(o => o.id === orderId);
+      if (targetOrder && targetOrder.status === 'ordered') {
+        const { error } = await supabase
+          .from('radiology_orders')
+          .delete()
+          .eq('id', orderId);
+        if (error) throw error;
+
+        radiologyOrders = radiologyOrders.filter(o => o.id !== orderId);
+        await logAudit('DELETE', 'radiology_orders', orderId);
+        await syncUnpaidInvoiceTotal();
+        showToast('Order radiologi dihapus');
+      } else {
+        const { error } = await supabase
+          .from('radiology_orders')
+          .update({ status: 'cancelled' })
+          .eq('id', orderId);
+        if (error) throw error;
+
+        radiologyOrders = radiologyOrders.map(o => o.id === orderId ? { ...o, status: 'cancelled' } : o);
+        await syncUnpaidInvoiceTotal();
+        showToast('Order radiologi dibatalkan');
+      }
+    } catch (e) {
+      console.error('Gagal hapus order radiologi:', e);
+      showToast('Gagal menghapus order radiologi: ' + (e.message || ''), 'error');
     }
   }
 
@@ -1011,6 +1180,38 @@
       </div>
     {/if}
 
+    {#if isIgd}
+      <div class="bg-red-50 border border-red-200 rounded-xl p-4 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
+        <div class="flex items-start gap-3">
+          <span class="mt-1 w-2.5 h-2.5 rounded-full bg-red-600 animate-pulse shrink-0"></span>
+          <div>
+            <p class="text-sm font-bold text-red-900">Pelayanan IGD / Gawat Darurat</p>
+            <p class="text-xs text-red-700 mt-0.5">
+              {visit?.triage_notes || visit?.description || 'Lakukan triase cepat, stabilisasi, tindakan IGD, lab/radiologi cito, atau rujuk rawat inap.'}
+            </p>
+          </div>
+        </div>
+        <div class="flex flex-wrap items-center gap-1.5">
+          <span class="text-xs font-semibold text-red-800 mr-1">Triase:</span>
+          {#each IGD_TRIAGE_LEVELS as t}
+            <button
+              type="button"
+              disabled={isLockedByInpatient || triageSaving}
+              onclick={() => updateTriageLevel(t.value)}
+              class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold border transition-all
+                {visit?.triage_level === t.value
+                  ? `${t.badgeClass} ring-2 ring-offset-1 ring-gray-400`
+                  : 'bg-white text-gray-600 border-gray-200 hover:bg-gray-50'}
+                disabled:opacity-60"
+            >
+              <span class="w-2 h-2 rounded-full {t.dotClass}"></span>
+              {t.value.toUpperCase()}
+            </button>
+          {/each}
+        </div>
+      </div>
+    {/if}
+
     <!-- Tabs -->
     <div class="bg-white rounded-xl shadow-sm border border-gray-200">
       <div class="flex overflow-x-auto border-b border-gray-200 scrollbar-thin">
@@ -1037,6 +1238,10 @@
             {:else if tab.icon === 'flask'}
               <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
                 <path stroke-linecap="round" stroke-linejoin="round" d="M9.75 3.104v5.714a2.25 2.25 0 01-.659 1.591L5 14.5M9.75 3.104c-.251.023-.501.05-.75.082m.75-.082a24.301 24.301 0 014.5 0m0 0v5.714c0 .597.237 1.17.659 1.591L19.8 15.3M14.25 3.104c.251.023.501.05.75.082M19.8 15.3l-1.57.393A9.065 9.065 0 0112 15a9.065 9.065 0 00-6.23.693L5 14.5" />
+              </svg>
+            {:else if tab.icon === 'scan'}
+              <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M7.5 3.75H6A2.25 2.25 0 003.75 6v1.5M16.5 3.75H18A2.25 2.25 0 0120.25 6v1.5m0 9V18A2.25 2.25 0 0118 20.25h-1.5m-9 0H6A2.25 2.25 0 013.75 18v-1.5M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
               </svg>
             {:else if tab.icon === 'pill'}
               <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
@@ -1410,12 +1615,14 @@
                           <td class="table-cell text-center">
                             {#if !isLockedByInpatient && order.status === 'ordered'}
                               <button
-                                class="text-red-500 hover:text-red-700 p-1"
+                                type="button"
+                                class="text-red-500 hover:text-red-700 p-1 rounded-lg hover:bg-red-50"
                                 onclick={() => cancelLabOrder(order.id)}
-                                title="Batalkan"
+                                title="Hapus order lab"
+                                aria-label="Hapus order lab"
                               >
-                                <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
-                                  <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
+                                <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.85">
+                                  <path stroke-linecap="round" stroke-linejoin="round" d="m14.74 9-.346 9m-4.788 0L9.26 9m9.968-3.21c.342.052.682.107 1.022.166m-1.022-.165L18.16 19.673a2.25 2.25 0 0 1-2.244 2.077H8.084a2.25 2.25 0 0 1-2.244-2.077L4.772 5.79m14.456 0a48.108 48.108 0 0 0-3.478-.397m-12 .562c.34-.059.68-.114 1.022-.165m0 0a48.11 48.11 0 0 1 3.478-.397m7.5 0v-.916c0-1.18-.91-2.164-2.09-2.201a51.964 51.964 0 0 0-3.32 0c-1.18.037-2.09 1.022-2.09 2.201v.916m7.5 0a48.667 48.667 0 0 0-7.5 0" />
                                 </svg>
                               </button>
                             {:else}
@@ -1426,6 +1633,112 @@
                       {/each}
                     </tbody>
                   </table>
+                </div>
+              {/if}
+            </div>
+          </div>
+
+        <!-- TAB: RADIOLOGI -->
+        {:else if activeTab === 'radiologi'}
+          <div class="space-y-6">
+            {#if !isLockedByInpatient}
+              <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div>
+                  <label class="label">Cari Pemeriksaan Radiologi</label>
+                  <div class="relative">
+                    <svg class="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                      <path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-5.197-5.197m0 0A7.5 7.5 0 105.196 5.196a7.5 7.5 0 0010.607 10.607z" />
+                    </svg>
+                    <input type="text" class="input-field pl-10" placeholder="Ketik Rontgen, Thorax, USG, EKG..."
+                      value={radiologySearch} oninput={handleRadiologySearch} />
+                  </div>
+                </div>
+                <div>
+                  <label class="label">Indikasi Klinis (Opsional)</label>
+                  <input type="text" class="input-field" placeholder="Contoh: Suspek pneumonia, trauma pedis..."
+                    bind:value={radiologyIndication} />
+                </div>
+              </div>
+
+              {#if radiologyResults.length > 0}
+                <div class="border border-gray-200 rounded-lg max-h-60 overflow-y-auto bg-white shadow-sm">
+                  {#each radiologyResults as test}
+                    <button
+                      type="button"
+                      class="flex items-center justify-between w-full px-4 py-3 text-left hover:bg-gray-50 border-b border-gray-100 last:border-0"
+                      onclick={() => orderRadiologyTest(test)}
+                    >
+                      <div>
+                        <span class="text-sm font-medium text-gray-900">{test.test_name}</span>
+                        <span class="badge badge-info ml-2 text-[10px]">{test.modality || 'X-Ray'}</span>
+                        <span class="badge badge-gray ml-1 text-[10px]">{formatCurrency(test.price)}</span>
+                      </div>
+                      <span class="text-xs text-primary-600 font-semibold">+ Pesan</span>
+                    </button>
+                  {/each}
+                </div>
+              {:else if !radiologySearch && radiologyCatalog.length > 0}
+                <div class="flex flex-wrap gap-2">
+                  {#each radiologyCatalog.slice(0, 6) as quickTest}
+                    <button
+                      type="button"
+                      onclick={() => orderRadiologyTest(quickTest)}
+                      class="px-3 py-1.5 rounded-lg border border-gray-200 bg-gray-50 hover:bg-primary-50 hover:border-primary-200 text-xs font-medium text-gray-700 transition-colors"
+                    >
+                      + {quickTest.test_name} ({formatCurrency(quickTest.price)})
+                    </button>
+                  {/each}
+                </div>
+              {/if}
+            {/if}
+
+            <div>
+              <h3 class="text-md font-semibold text-gray-900 mb-3">Order & Hasil Radiologi</h3>
+              {#if radiologyOrders.length === 0}
+                <div class="text-center py-8 text-gray-400 border border-dashed border-gray-200 rounded-lg">
+                  <p>Belum ada pemeriksaan radiologi dipesan</p>
+                </div>
+              {:else}
+                <div class="space-y-3">
+                  {#each radiologyOrders as ro}
+                    <div class="border border-gray-200 rounded-xl p-4 bg-white">
+                      <div class="flex flex-wrap items-start justify-between gap-3">
+                        <div>
+                          <div class="flex items-center gap-2">
+                            <span class="font-semibold text-gray-900">{ro.test_name}</span>
+                            <span class="badge badge-info">{ro.modality || 'X-Ray'}</span>
+                            <span class="badge {ro.status === 'completed' ? 'badge-success' : ro.status === 'in_progress' ? 'badge-info' : ro.status === 'cancelled' ? 'badge-gray' : 'badge-warning'}">
+                              {ro.status === 'completed' ? 'Selesai' : ro.status === 'in_progress' ? 'Diproses' : ro.status === 'cancelled' ? 'Dibatalkan' : 'Dipesan'}
+                            </span>
+                          </div>
+                          <p class="text-xs text-gray-500 mt-1">
+                            {formatDateTime(ro.order_date)}
+                            {#if ro.clinical_indication} &bull; Indikasi: {ro.clinical_indication}{/if}
+                            &bull; Tarif: {formatCurrency(ro.radiology_test_catalog?.price || 0)}
+                          </p>
+                        </div>
+                        {#if !isLockedByInpatient && ro.status === 'ordered'}
+                          <button
+                            type="button"
+                            class="text-red-500 hover:text-red-700 p-1.5 rounded-lg hover:bg-red-50"
+                            onclick={() => removeRadiologyOrder(ro.id)}
+                            title="Hapus order radiologi"
+                            aria-label="Hapus order radiologi"
+                          >
+                            <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.85">
+                              <path stroke-linecap="round" stroke-linejoin="round" d="m14.74 9-.346 9m-4.788 0L9.26 9m9.968-3.21c.342.052.682.107 1.022.166m-1.022-.165L18.16 19.673a2.25 2.25 0 0 1-2.244 2.077H8.084a2.25 2.25 0 0 1-2.244-2.077L4.772 5.79m14.456 0a48.108 48.108 0 0 0-3.478-.397m-12 .562c.34-.059.68-.114 1.022-.165m0 0a48.11 48.11 0 0 1 3.478-.397m7.5 0v-.916c0-1.18-.91-2.164-2.09-2.201a51.964 51.964 0 0 0-3.32 0c-1.18.037-2.09 1.022-2.09 2.201v.916m7.5 0a48.667 48.667 0 0 0-7.5 0" />
+                            </svg>
+                          </button>
+                        {/if}
+                      </div>
+                      {#if ro.findings || ro.impression}
+                        <div class="mt-3 pt-3 border-t border-gray-100 text-xs space-y-1">
+                          {#if ro.findings}<p class="text-gray-700"><span class="font-semibold">Hasil Bacaan:</span> {ro.findings}</p>{/if}
+                          {#if ro.impression}<p class="text-primary-700 font-medium"><span class="font-semibold">Kesan:</span> {ro.impression}</p>{/if}
+                        </div>
+                      {/if}
+                    </div>
+                  {/each}
                 </div>
               {/if}
             </div>
@@ -1666,6 +1979,9 @@
                   </span>
                   <span class="px-3 py-1.5 rounded-lg bg-sky-50 text-xs font-medium text-sky-700 border border-sky-200">
                     Lab: {formatCurrency(totalLab)}
+                  </span>
+                  <span class="px-3 py-1.5 rounded-lg bg-indigo-50 text-xs font-medium text-indigo-700 border border-indigo-200">
+                    Radiologi: {formatCurrency(totalRadiologi)}
                   </span>
                   <span class="px-3 py-1.5 rounded-lg bg-amber-50 text-xs font-medium text-amber-700 border border-amber-200">
                     Obat: {formatCurrency(totalObat)}

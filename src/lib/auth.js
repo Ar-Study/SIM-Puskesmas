@@ -150,14 +150,15 @@ export async function seedDefaultPuskesmasTariffs(puskesmas_id) {
 }
 
 export const ROLE_ALLOWED_PATHS = {
-  super_admin: ['/', '/apm', '/registrasi', '/rawat-jalan', '/rekam-medis', '/rawat-inap', '/laboratorium', '/farmasi', '/kasir', '/laporan', '/admin'],
-  admin: ['/', '/apm', '/registrasi', '/rawat-jalan', '/rekam-medis', '/rawat-inap', '/laboratorium', '/farmasi', '/kasir', '/laporan', '/admin'],
-  registrasi: ['/', '/apm', '/registrasi', '/rawat-inap', '/rekam-medis'],
-  dokter: ['/', '/rawat-jalan', '/rekam-medis', '/rawat-inap', '/laporan'],
-  perawat: ['/', '/rawat-jalan', '/rekam-medis', '/rawat-inap'],
-  bidan: ['/', '/rawat-jalan', '/rekam-medis', '/rawat-inap'],
+  super_admin: ['/', '/apm', '/registrasi', '/igd', '/rawat-jalan', '/rekam-medis', '/rawat-inap', '/laboratorium', '/radiologi', '/farmasi', '/kasir', '/laporan', '/admin'],
+  admin: ['/', '/apm', '/registrasi', '/igd', '/rawat-jalan', '/rekam-medis', '/rawat-inap', '/laboratorium', '/radiologi', '/farmasi', '/kasir', '/laporan', '/admin'],
+  registrasi: ['/', '/apm', '/registrasi', '/igd', '/rawat-inap', '/rekam-medis'],
+  dokter: ['/', '/igd', '/rawat-jalan', '/rekam-medis', '/rawat-inap', '/radiologi', '/laporan'],
+  perawat: ['/', '/igd', '/rawat-jalan', '/rekam-medis', '/rawat-inap'],
+  bidan: ['/', '/igd', '/rawat-jalan', '/rekam-medis', '/rawat-inap'],
   apoteker: ['/', '/farmasi', '/laporan'],
-  lab_teknis: ['/', '/laboratorium', '/laporan'],
+  lab_teknis: ['/', '/laboratorium', '/radiologi', '/laporan'],
+  radiologi: ['/', '/radiologi', '/laporan'],
   kasir: ['/', '/kasir', '/laporan']
 };
 
