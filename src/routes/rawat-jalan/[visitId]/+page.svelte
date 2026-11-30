@@ -237,7 +237,7 @@
     try {
       const { data } = await supabase
         .from('lab_orders')
-        .select('*, lab_test_catalog(id, test_name, category, price)')
+        .select('*, lab_test_catalog(id, test_name, category, price), lab_analysis(*)')
         .eq('visit_id', visitId)
         .order('order_date', { ascending: false });
 
@@ -1575,7 +1575,7 @@
             {/if}
 
             <div>
-              <h3 class="text-md font-semibold text-gray-900 mb-3">Order Laboratorium</h3>
+              <h3 class="text-md font-semibold text-gray-900 mb-3">Order &amp; Hasil Laboratorium</h3>
               {#if labOrders.length === 0}
                 <div class="text-center py-8 text-gray-400 border border-dashed border-gray-200 rounded-lg">
                   <svg class="w-12 h-12 mx-auto mb-3 text-gray-300" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.5">
@@ -1584,24 +1584,16 @@
                   <p>Belum ada order laboratorium</p>
                 </div>
               {:else}
-                <div class="overflow-x-auto">
-                  <table class="w-full">
-                    <thead>
-                      <tr>
-                        <th class="table-header px-4 py-3 text-left">Nama Test</th>
-                        <th class="table-header px-4 py-3 text-left">Kategori</th>
-                        <th class="table-header px-4 py-3 text-left">Tanggal</th>
-                        <th class="table-header px-4 py-3 text-center">Status</th>
-                        <th class="table-header px-4 py-3 text-center w-24">Aksi</th>
-                      </tr>
-                    </thead>
-                    <tbody class="divide-y divide-gray-100">
-                      {#each labOrders as order}
-                        <tr class="hover:bg-gray-50">
-                          <td class="table-cell font-medium">{order.test_name}</td>
-                          <td class="table-cell text-gray-500">{order.category || '-'}</td>
-                          <td class="table-cell">{formatDateTime(order.order_date)}</td>
-                          <td class="table-cell text-center">
+                <div class="space-y-3">
+                  {#each labOrders as order}
+                    <div class="border border-gray-200 rounded-xl p-4 bg-white">
+                      <div class="flex flex-wrap items-start justify-between gap-3">
+                        <div>
+                          <div class="flex items-center gap-2 flex-wrap">
+                            <span class="font-semibold text-gray-900">{order.test_name}</span>
+                            {#if order.category}
+                              <span class="badge badge-gray">{order.category}</span>
+                            {/if}
                             {#if order.status === 'ordered'}
                               <span class="badge badge-warning">Dipesan</span>
                             {:else if order.status === 'in_progress'}
@@ -1611,28 +1603,60 @@
                             {:else}
                               <span class="badge badge-gray">Dibatalkan</span>
                             {/if}
-                          </td>
-                          <td class="table-cell text-center">
-                            {#if !isLockedByInpatient && order.status === 'ordered'}
-                              <button
-                                type="button"
-                                class="text-red-500 hover:text-red-700 p-1 rounded-lg hover:bg-red-50"
-                                onclick={() => cancelLabOrder(order.id)}
-                                title="Hapus order lab"
-                                aria-label="Hapus order lab"
-                              >
-                                <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.85">
-                                  <path stroke-linecap="round" stroke-linejoin="round" d="m14.74 9-.346 9m-4.788 0L9.26 9m9.968-3.21c.342.052.682.107 1.022.166m-1.022-.165L18.16 19.673a2.25 2.25 0 0 1-2.244 2.077H8.084a2.25 2.25 0 0 1-2.244-2.077L4.772 5.79m14.456 0a48.108 48.108 0 0 0-3.478-.397m-12 .562c.34-.059.68-.114 1.022-.165m0 0a48.11 48.11 0 0 1 3.478-.397m7.5 0v-.916c0-1.18-.91-2.164-2.09-2.201a51.964 51.964 0 0 0-3.32 0c-1.18.037-2.09 1.022-2.09 2.201v.916m7.5 0a48.667 48.667 0 0 0-7.5 0" />
-                                </svg>
-                              </button>
-                            {:else}
-                              <span class="text-gray-300">-</span>
+                          </div>
+                          <p class="text-xs text-gray-500 mt-1">
+                            {formatDateTime(order.order_date)}
+                            {#if order.lab_test_catalog?.price}
+                              &bull; Tarif: {formatCurrency(order.lab_test_catalog.price)}
                             {/if}
-                          </td>
-                        </tr>
-                      {/each}
-                    </tbody>
-                  </table>
+                            {#if order.completed_at}
+                              &bull; Selesai: {formatDateTime(order.completed_at)}
+                            {/if}
+                          </p>
+                        </div>
+                        {#if !isLockedByInpatient && order.status === 'ordered'}
+                          <button
+                            type="button"
+                            class="text-red-500 hover:text-red-700 p-1.5 rounded-lg hover:bg-red-50"
+                            onclick={() => cancelLabOrder(order.id)}
+                            title="Hapus order lab"
+                            aria-label="Hapus order lab"
+                          >
+                            <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.85">
+                              <path stroke-linecap="round" stroke-linejoin="round" d="m14.74 9-.346 9m-4.788 0L9.26 9m9.968-3.21c.342.052.682.107 1.022.166m-1.022-.165L18.16 19.673a2.25 2.25 0 0 1-2.244 2.077H8.084a2.25 2.25 0 0 1-2.244-2.077L4.772 5.79m14.456 0a48.108 48.108 0 0 0-3.478-.397m-12 .562c.34-.059.68-.114 1.022-.165m0 0a48.11 48.11 0 0 1 3.478-.397m7.5 0v-.916c0-1.18-.91-2.164-2.09-2.201a51.964 51.964 0 0 0-3.32 0c-1.18.037-2.09 1.022-2.09 2.201v.916m7.5 0a48.667 48.667 0 0 0-7.5 0" />
+                            </svg>
+                          </button>
+                        {/if}
+                      </div>
+
+                      {#if order.lab_analysis && order.lab_analysis.length > 0}
+                        <div class="mt-3 pt-3 border-t border-gray-100 divide-y divide-gray-100">
+                          {#each order.lab_analysis as la}
+                            <div class="py-1.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+                              <div>
+                                <span class="font-medium text-gray-800">{la.analysis_name || order.test_name}</span>
+                                <span class="text-gray-400 ml-1">(Normal: {la.normal_value || '-'})</span>
+                              </div>
+                              <div class="flex items-center gap-2">
+                                <span class="font-semibold {la.flag === 'high' || la.flag === 'low' ? 'text-red-600' : 'text-gray-900'}">
+                                  {la.result || '-'} {la.unit || ''}
+                                </span>
+                                {#if la.flag}
+                                  <span class="badge {la.flag === 'high' || la.flag === 'low' ? 'badge-danger' : 'badge-success'} text-[10px]">
+                                    {la.flag === 'high' ? 'Tinggi' : la.flag === 'low' ? 'Rendah' : 'Normal'}
+                                  </span>
+                                {/if}
+                              </div>
+                            </div>
+                          {/each}
+                        </div>
+                      {:else if order.status === 'completed'}
+                        <p class="mt-2 pt-2 border-t border-gray-100 text-xs text-gray-400 italic">
+                          Order selesai — belum ada rincian parameter hasil analisis.
+                        </p>
+                      {/if}
+                    </div>
+                  {/each}
                 </div>
               {/if}
             </div>

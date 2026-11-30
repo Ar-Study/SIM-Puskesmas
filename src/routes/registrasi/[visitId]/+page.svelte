@@ -7,6 +7,7 @@
   import { formatDate, formatDateTime, calculateAge } from '$lib/utils/helpers';
   import { STATUS_PEMBAYARAN, STATUS_PERIKSA, STATUS_KELUAR, VISIT_TYPES } from '$lib/utils/constants';
   import QueueBadge from '$lib/components/QueueBadge.svelte';
+  import PenunjangResults from '$lib/components/PenunjangResults.svelte';
 
   let visit = $state(null);
   let patient = $state(null);
@@ -17,6 +18,8 @@
   let cpptList = $state([]);
   let diagnoses = $state([]);
   let prescriptions = $state([]);
+  let labOrders = $state([]);
+  let radiologyOrders = $state([]);
   let loading = $state(true);
   let error = $state('');
 
@@ -45,17 +48,21 @@
       doctor = visitData.employees;
       payor = visitData.payors;
 
-      const [assessmentRes, cpptRes, diagnosisRes, prescriptionRes] = await Promise.all([
+      const [assessmentRes, cpptRes, diagnosisRes, prescriptionRes, labRes, radRes] = await Promise.all([
         supabase.from('assessments').select('*').eq('visit_id', visitId).order('created_at', { ascending: false }).limit(1).maybeSingle(),
         supabase.from('cppt').select('*').eq('visit_id', visitId).order('created_at', { ascending: false }),
         supabase.from('patient_diagnoses').select('*, diagnoses(*)').eq('visit_id', visitId),
-        supabase.from('prescriptions').select('*, prescription_items(*, drugs(*))').eq('visit_id', visitId).order('created_at', { ascending: false })
+        supabase.from('prescriptions').select('*, prescription_items(*, drugs(*))').eq('visit_id', visitId).order('created_at', { ascending: false }),
+        supabase.from('lab_orders').select('*, lab_test_catalog(id, test_name, category, price), lab_analysis(*)').eq('visit_id', visitId).order('order_date', { ascending: false }),
+        supabase.from('radiology_orders').select('*, radiology_test_catalog(id, test_name, modality, category, price)').eq('visit_id', visitId).order('order_date', { ascending: false })
       ]);
 
       assessment = assessmentRes.data;
       cpptList = cpptRes.data || [];
       diagnoses = diagnosisRes.data || [];
       prescriptions = prescriptionRes.data || [];
+      labOrders = labRes.data || [];
+      radiologyOrders = radRes.data || [];
     } catch (e) {
       console.error('Gagal memuat data kunjungan:', e);
       error = e.message || 'Gagal memuat data kunjungan';
@@ -393,6 +400,18 @@
                 </div>
               {/each}
             </div>
+          </div>
+        {/if}
+
+        {#if labOrders.length > 0 || radiologyOrders.length > 0}
+          <div class="card">
+            <h2 class="text-lg font-semibold text-gray-900 mb-4 flex items-center gap-2">
+              <svg class="w-5 h-5 text-primary-600" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M9.75 3.104v5.714a2.25 2.25 0 0 1-.659 1.591L5 14.5M9.75 3.104c-.251.023-.501.05-.75.082m.75-.082a24.301 24.301 0 0 1 4.5 0m0 0v5.714c0 .597.237 1.17.659 1.591L19.8 15.3" />
+              </svg>
+              Pemeriksaan Lab &amp; Radiologi
+            </h2>
+            <PenunjangResults {labOrders} {radiologyOrders} showPrice={true} />
           </div>
         {/if}
 
