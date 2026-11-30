@@ -17,10 +17,14 @@
     DRUG_CATEGORIES,
     DRUG_FUNDING_SOURCES,
     DOSAGE_FORMS,
-    TARIFF_TYPES
+    TARIFF_TYPES,
+    LAB_CATEGORIES
   } from '$lib/utils/constants';
-  import { formatDate } from '$lib/utils/helpers';
+  import { formatDate, debounce } from '$lib/utils/helpers';
   import PasswordInput from '$lib/components/PasswordInput.svelte';
+
+  const PAGE_SIZE = 15;
+  const RADIOLOGY_MODALITIES = ['X-Ray', 'USG', 'CT-Scan', 'MRI', 'EKG', 'Mammografi', 'Lainnya'];
 
   let currentProfile = $state(null);
   let authReady = $state(false);
@@ -42,12 +46,42 @@
   let drugCatalogs = $state([]);
   let tariffs = $state([]);
   let tariffCatalogs = $state([]);
+  let labCatalogs = $state([]);
+  let radiologyCatalogs = $state([]);
   let diagnoses = $state([]);
   let profiles = $state([]);
 
   let form = $state({});
   let showCatalogImportModal = $state(false);
   let catalogSearch = $state('');
+  let drugSearch = $state('');
+  let tariffSearch = $state('');
+  let labSearch = $state('');
+  let radiologySearch = $state('');
+  let diagnosisSearch = $state('');
+  let masterTotals = $state({
+    drugs: 0,
+    drugCatalogs: 0,
+    tariffs: 0,
+    tariffCatalogs: 0,
+    labCatalogs: 0,
+    radiologyCatalogs: 0,
+    diagnoses: 0
+  });
+  let pages = $state({
+    puskesmas: 1,
+    poli: 1,
+    dokter: 1,
+    pasien: 1,
+    obat: 1,
+    katalog_obat: 1,
+    tarif: 1,
+    katalog_tarif: 1,
+    katalog_lab: 1,
+    katalog_radiologi: 1,
+    diagnosis: 1,
+    user: 1
+  });
   let importForm = $state({
     catalog_id: '',
     puskesmas_id: '',
@@ -82,22 +116,13 @@
     { id: 'katalog_obat', label: 'Katalog Obat (Global)' },
     { id: 'tarif', label: 'Tarif Puskesmas' },
     { id: 'katalog_tarif', label: 'Katalog Tarif (Global)' },
+    { id: 'katalog_lab', label: 'Katalog Lab (Global)' },
+    { id: 'katalog_radiologi', label: 'Katalog Radiologi (Global)' },
     { id: 'diagnosis', label: 'Diagnosis (Global)' },
     { id: 'user', label: 'User / Akun' }
   ]);
 
-  const filteredTariffCatalogs = $derived(
-    tariffCatalogs.filter((c) => {
-      if (!tariffCatalogSearch.trim()) return true;
-      const q = tariffCatalogSearch.trim().toLowerCase();
-      return (
-        c.name?.toLowerCase().includes(q) ||
-        c.category?.toLowerCase().includes(q) ||
-        c.code?.toLowerCase().includes(q) ||
-        c.default_clinic_name?.toLowerCase().includes(q)
-      );
-    })
-  );
+  const filteredTariffCatalogs = $derived(tariffCatalogs);
 
   const tariffImportClinics = $derived(
     superAdmin && tariffImportForm.puskesmas_id
@@ -105,18 +130,7 @@
       : filteredClinics
   );
 
-  const filteredCatalogs = $derived(
-    drugCatalogs.filter((c) => {
-      if (!catalogSearch.trim()) return true;
-      const q = catalogSearch.trim().toLowerCase();
-      return (
-        c.name?.toLowerCase().includes(q) ||
-        c.generic_name?.toLowerCase().includes(q) ||
-        c.category?.toLowerCase().includes(q) ||
-        c.kfa_code?.toLowerCase().includes(q)
-      );
-    })
-  );
+  const filteredCatalogs = $derived(drugCatalogs);
 
   const activatedCatalogIds = $derived(
     new Set(
@@ -166,20 +180,176 @@
     }
   }
 
+  const MASTER_TABLE_CONFIG = {
+    obat: {
+      table: 'drugs',
+      selectCols: '*',
+      orClause: 'name.ilike.%{q}%,generic_name.ilike.%{q}%,category.ilike.%{q}%',
+      orderCols: [['name', { ascending: true }]],
+      tenantScoped: true,
+      totalKey: 'drugs',
+      getSearch: () => drugSearch,
+      setRows: (rows) => (drugs = rows)
+    },
+    katalog_obat: {
+      table: 'drug_catalogs',
+      selectCols: '*',
+      orClause: 'name.ilike.%{q}%,generic_name.ilike.%{q}%,category.ilike.%{q}%,kfa_code.ilike.%{q}%',
+      orderCols: [['name', { ascending: true }]],
+      tenantScoped: false,
+      totalKey: 'drugCatalogs',
+      getSearch: () => catalogSearch,
+      setRows: (rows) => (drugCatalogs = rows)
+    },
+    tarif: {
+      table: 'tariffs',
+      selectCols: '*, clinics(name)',
+      orClause: 'name.ilike.%{q}%,category.ilike.%{q}%',
+      orderCols: [['category', { ascending: true }], ['name', { ascending: true }]],
+      tenantScoped: true,
+      totalKey: 'tariffs',
+      getSearch: () => tariffSearch,
+      setRows: (rows) => (tariffs = rows)
+    },
+    katalog_tarif: {
+      table: 'tariff_catalogs',
+      selectCols: '*',
+      orClause: 'name.ilike.%{q}%,category.ilike.%{q}%,code.ilike.%{q}%,default_clinic_name.ilike.%{q}%',
+      orderCols: [['category', { ascending: true }], ['name', { ascending: true }]],
+      tenantScoped: false,
+      totalKey: 'tariffCatalogs',
+      getSearch: () => tariffCatalogSearch,
+      setRows: (rows) => (tariffCatalogs = rows)
+    },
+    katalog_lab: {
+      table: 'lab_test_catalog',
+      selectCols: '*',
+      orClause: 'test_name.ilike.%{q}%,category.ilike.%{q}%,kode_lab.ilike.%{q}%,metode.ilike.%{q}%',
+      orderCols: [['category', { ascending: true }], ['test_name', { ascending: true }]],
+      tenantScoped: false,
+      totalKey: 'labCatalogs',
+      getSearch: () => labSearch,
+      setRows: (rows) => (labCatalogs = rows)
+    },
+    katalog_radiologi: {
+      table: 'radiology_test_catalog',
+      selectCols: '*',
+      orClause: 'test_name.ilike.%{q}%,modality.ilike.%{q}%,category.ilike.%{q}%',
+      orderCols: [['modality', { ascending: true }], ['test_name', { ascending: true }]],
+      tenantScoped: false,
+      totalKey: 'radiologyCatalogs',
+      getSearch: () => radiologySearch,
+      setRows: (rows) => (radiologyCatalogs = rows)
+    },
+    diagnosis: {
+      table: 'diagnoses',
+      selectCols: '*',
+      orClause: 'code.ilike.%{q}%,name.ilike.%{q}%,category.ilike.%{q}%,kode_bpjs.ilike.%{q}%',
+      orderCols: [['code', { ascending: true }]],
+      tenantScoped: false,
+      totalKey: 'diagnoses',
+      getSearch: () => diagnosisSearch,
+      setRows: (rows) => (diagnoses = rows)
+    }
+  };
+
+  async function queryMasterTable(tabKey, pageNum = 1) {
+    const cfg = MASTER_TABLE_CONFIG[tabKey];
+    const safePage = Math.max(1, pageNum);
+    const from = (safePage - 1) * PAGE_SIZE;
+    const to = from + PAGE_SIZE - 1;
+
+    let q = supabase.from(cfg.table).select(cfg.selectCols, { count: 'exact' });
+    if (cfg.tenantScoped && superAdmin && selectedPuskesmasFilter) {
+      q = q.eq('puskesmas_id', selectedPuskesmasFilter);
+    }
+    const clean = (cfg.getSearch() || '').trim();
+    if (clean && cfg.orClause) {
+      q = q.or(cfg.orClause.replaceAll('{q}', clean));
+    }
+    for (const [col, opts] of cfg.orderCols) {
+      q = q.order(col, opts);
+    }
+    const { data, count, error } = await q.range(from, to);
+    if (error) throw error;
+    return { data: data || [], count: count ?? (data?.length || 0) };
+  }
+
+  async function fetchMasterTab(tabKey, pageNum = pages[tabKey] || 1) {
+    const cfg = MASTER_TABLE_CONFIG[tabKey];
+    if (!cfg) return;
+    try {
+      const res = await queryMasterTable(tabKey, pageNum);
+      cfg.setRows(res.data);
+      masterTotals = { ...masterTotals, [cfg.totalKey]: res.count };
+    } catch (e) {
+      console.error(`Gagal memuat ${tabKey}:`, e);
+    }
+  }
+
+  const runMasterSearch = debounce((tabKey) => {
+    pages = { ...pages, [tabKey]: 1 };
+    fetchMasterTab(tabKey, 1);
+  }, 300);
+
+  function getTotalPages(totalCount) {
+    return Math.max(1, Math.ceil((totalCount || 0) / PAGE_SIZE));
+  }
+
+  function slicePage(list, tabKey) {
+    const total = list.length;
+    const maxPage = getTotalPages(total);
+    const p = Math.min(Math.max(1, pages[tabKey] || 1), maxPage);
+    const start = (p - 1) * PAGE_SIZE;
+    return list.slice(start, start + PAGE_SIZE);
+  }
+
+  function getPageNumbers(currentPage, totalPages) {
+    if (totalPages <= 7) {
+      return Array.from({ length: totalPages }, (_, i) => i + 1);
+    }
+    const items = [1];
+    const start = Math.max(2, currentPage - 1);
+    const end = Math.min(totalPages - 1, currentPage + 1);
+    if (start > 2) items.push('...');
+    for (let i = start; i <= end; i++) items.push(i);
+    if (end < totalPages - 1) items.push('...');
+    items.push(totalPages);
+    return items;
+  }
+
+  function changePage(tabKey, nextPage, totalCount) {
+    const totalPages = getTotalPages(totalCount);
+    const clamped = Math.min(Math.max(1, nextPage), totalPages);
+    if (clamped === pages[tabKey]) return;
+    pages = { ...pages, [tabKey]: clamped };
+    if (MASTER_TABLE_CONFIG[tabKey]) {
+      fetchMasterTab(tabKey, clamped);
+    }
+  }
+
+  function handlePuskesmasFilterChange() {
+    pages = { ...pages, poli: 1, dokter: 1, pasien: 1, obat: 1, tarif: 1, user: 1 };
+    fetchMasterTab('obat', 1);
+    fetchMasterTab('tarif', 1);
+  }
+
   async function loadData() {
     loading = true;
     errorMsg = '';
     try {
-      const [pkmRes, cRes, eRes, pRes, dRes, dcRes, tRes, tcRes, dxRes, uRes] = await Promise.all([
+      const [pkmRes, cRes, eRes, pRes, dRes, dcRes, tRes, tcRes, labRes, radRes, dxRes, uRes] = await Promise.all([
         supabase.from('puskesmas').select('*').order('name'),
         supabase.from('clinics').select('*').order('name'),
         supabase.from('employees').select('*').order('full_name'),
-        supabase.from('patients').select('*').order('full_name').limit(100),
-        supabase.from('drugs').select('*').order('name'),
-        supabase.from('drug_catalogs').select('*').order('name'),
-        supabase.from('tariffs').select('*, clinics(name)').order('category'),
-        supabase.from('tariff_catalogs').select('*').order('category').order('name'),
-        supabase.from('diagnoses').select('*').order('code'),
+        supabase.from('patients').select('*').order('full_name').limit(500),
+        queryMasterTable('obat', pages.obat),
+        queryMasterTable('katalog_obat', pages.katalog_obat),
+        queryMasterTable('tarif', pages.tarif),
+        queryMasterTable('katalog_tarif', pages.katalog_tarif),
+        queryMasterTable('katalog_lab', pages.katalog_lab),
+        queryMasterTable('katalog_radiologi', pages.katalog_radiologi),
+        queryMasterTable('diagnosis', pages.diagnosis),
         supabase.from('profiles').select('*').order('full_name')
       ]);
 
@@ -187,11 +357,22 @@
       clinics = cRes.data || [];
       employees = eRes.data || [];
       patients = pRes.data || [];
-      drugs = dRes.data || [];
-      drugCatalogs = dcRes.data || [];
-      tariffs = tRes.data || [];
-      tariffCatalogs = tcRes.data || [];
-      diagnoses = dxRes.data || [];
+      drugs = dRes.data;
+      drugCatalogs = dcRes.data;
+      tariffs = tRes.data;
+      tariffCatalogs = tcRes.data;
+      labCatalogs = labRes.data;
+      radiologyCatalogs = radRes.data;
+      diagnoses = dxRes.data;
+      masterTotals = {
+        drugs: dRes.count,
+        drugCatalogs: dcRes.count,
+        tariffs: tRes.count,
+        tariffCatalogs: tcRes.count,
+        labCatalogs: labRes.count,
+        radiologyCatalogs: radRes.count,
+        diagnoses: dxRes.count
+      };
       profiles = uRes.data || [];
     } catch (e) {
       console.error('Gagal memuat data:', e);
@@ -321,6 +502,28 @@
           default_clinic_name: '',
           is_active: true
         };
+      case 'katalog_lab':
+        return {
+          kode_lab: '',
+          test_name: '',
+          category: 'Kimia Darah',
+          price: 0,
+          normal_value: '',
+          unit: '',
+          metode: '',
+          description: '',
+          is_active: true
+        };
+      case 'katalog_radiologi':
+        return {
+          test_name: '',
+          modality: 'X-Ray',
+          category: 'Radiologi',
+          price: 0,
+          preparation: '',
+          description: '',
+          is_active: true
+        };
       case 'diagnosis':
         return { code: '', name: '', description: '', category: '' };
       case 'user':
@@ -359,7 +562,20 @@
       payload.default_clinic_name = payload.default_clinic_name?.trim() || null;
       delete payload.puskesmas_id;
     }
-    if (!superAdmin && tab !== 'diagnosis' && tab !== 'puskesmas' && tab !== 'katalog_obat' && tab !== 'katalog_tarif') {
+    if (tab === 'katalog_lab') {
+      payload.kode_lab = payload.kode_lab?.trim() || null;
+      payload.normal_value = payload.normal_value?.trim() || null;
+      payload.unit = payload.unit?.trim() || null;
+      payload.metode = payload.metode?.trim() || null;
+      payload.description = payload.description?.trim() || null;
+      delete payload.puskesmas_id;
+    }
+    if (tab === 'katalog_radiologi') {
+      payload.preparation = payload.preparation?.trim() || null;
+      payload.description = payload.description?.trim() || null;
+      delete payload.puskesmas_id;
+    }
+    if (!superAdmin && !['diagnosis', 'puskesmas', 'katalog_obat', 'katalog_tarif', 'katalog_lab', 'katalog_radiologi'].includes(tab)) {
       payload.puskesmas_id = currentProfile?.puskesmas_id;
     }
     return payload;
@@ -626,9 +842,13 @@
                   ? 'tariffs'
                   : activeTab === 'katalog_tarif'
                     ? 'tariff_catalogs'
-                    : activeTab === 'diagnosis'
-                      ? 'diagnoses'
-                      : null;
+                    : activeTab === 'katalog_lab'
+                      ? 'lab_test_catalog'
+                      : activeTab === 'katalog_radiologi'
+                        ? 'radiology_test_catalog'
+                        : activeTab === 'diagnosis'
+                          ? 'diagnoses'
+                          : null;
 
       if (!table) return;
 
@@ -685,9 +905,13 @@
                     ? 'tariffs'
                     : activeTab === 'katalog_tarif'
                       ? 'tariff_catalogs'
-                      : activeTab === 'diagnosis'
-                        ? 'diagnoses'
-                        : null;
+                      : activeTab === 'katalog_lab'
+                        ? 'lab_test_catalog'
+                        : activeTab === 'katalog_radiologi'
+                          ? 'radiology_test_catalog'
+                          : activeTab === 'diagnosis'
+                            ? 'diagnoses'
+                            : null;
       const idField =
         activeTab === 'puskesmas'
           ? 'puskesmas_id'
@@ -772,11 +996,12 @@
             </svg>
           </button>
         {/if}
-        {#if superAdmin && !['puskesmas', 'diagnosis', 'katalog_obat', 'katalog_tarif'].includes(activeTab)}
+        {#if superAdmin && !['puskesmas', 'diagnosis', 'katalog_obat', 'katalog_tarif', 'katalog_lab', 'katalog_radiologi'].includes(activeTab)}
           <label for="pkm-filter" class="text-xs font-medium text-gray-500 whitespace-nowrap">Filter Puskesmas:</label>
           <select
             id="pkm-filter"
             bind:value={selectedPuskesmasFilter}
+            onchange={handlePuskesmasFilterChange}
             class="select-field text-sm py-1.5 min-w-[200px]"
           >
             <option value="">Semua Puskesmas</option>
@@ -852,12 +1077,89 @@
       </div>
     {/snippet}
 
+    {#snippet paginationBar(tabKey, totalCount)}
+      {@const totalPages = getTotalPages(totalCount)}
+      {@const curPage = Math.min(Math.max(1, pages[tabKey] || 1), totalPages)}
+      {@const startIdx = totalCount === 0 ? 0 : (curPage - 1) * PAGE_SIZE + 1}
+      {@const endIdx = Math.min(curPage * PAGE_SIZE, totalCount)}
+      <div class="mt-4 pt-3 border-t border-gray-100 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+        <p class="text-xs text-gray-500">
+          {#if totalCount === 0}
+            Tidak ada data ditampilkan
+          {:else}
+            Menampilkan <span class="font-semibold text-gray-700">{startIdx}–{endIdx}</span> dari
+            <span class="font-semibold text-gray-700">{totalCount.toLocaleString('id-ID')}</span> data
+            (Halaman {curPage} / {totalPages.toLocaleString('id-ID')})
+          {/if}
+        </p>
+        {#if totalPages > 1}
+          <div class="flex items-center gap-1 flex-wrap">
+            <button
+              type="button"
+              disabled={curPage <= 1}
+              onclick={() => changePage(tabKey, 1, totalCount)}
+              class="h-8 min-w-8 px-2 rounded-lg border border-gray-200 text-xs font-medium text-gray-600 hover:bg-gray-50 disabled:opacity-40 disabled:pointer-events-none"
+              title="Halaman Pertama"
+              aria-label="Halaman Pertama"
+            >
+              &laquo;
+            </button>
+            <button
+              type="button"
+              disabled={curPage <= 1}
+              onclick={() => changePage(tabKey, curPage - 1, totalCount)}
+              class="h-8 min-w-8 px-2 rounded-lg border border-gray-200 text-xs font-medium text-gray-600 hover:bg-gray-50 disabled:opacity-40 disabled:pointer-events-none"
+              title="Halaman Sebelumnya"
+              aria-label="Halaman Sebelumnya"
+            >
+              &lsaquo;
+            </button>
+            {#each getPageNumbers(curPage, totalPages) as p}
+              {#if p === '...'}
+                <span class="px-1.5 text-xs text-gray-400">...</span>
+              {:else}
+                <button
+                  type="button"
+                  onclick={() => changePage(tabKey, p, totalCount)}
+                  class="h-8 min-w-8 px-2.5 rounded-lg text-xs font-semibold transition-colors {curPage === p
+                    ? 'bg-emerald-600 text-white shadow-sm'
+                    : 'border border-gray-200 text-gray-700 hover:bg-gray-50'}"
+                >
+                  {p}
+                </button>
+              {/if}
+            {/each}
+            <button
+              type="button"
+              disabled={curPage >= totalPages}
+              onclick={() => changePage(tabKey, curPage + 1, totalCount)}
+              class="h-8 min-w-8 px-2 rounded-lg border border-gray-200 text-xs font-medium text-gray-600 hover:bg-gray-50 disabled:opacity-40 disabled:pointer-events-none"
+              title="Halaman Berikutnya"
+              aria-label="Halaman Berikutnya"
+            >
+              &rsaquo;
+            </button>
+            <button
+              type="button"
+              disabled={curPage >= totalPages}
+              onclick={() => changePage(tabKey, totalPages, totalCount)}
+              class="h-8 min-w-8 px-2 rounded-lg border border-gray-200 text-xs font-medium text-gray-600 hover:bg-gray-50 disabled:opacity-40 disabled:pointer-events-none"
+              title="Halaman Terakhir"
+              aria-label="Halaman Terakhir"
+            >
+              &raquo;
+            </button>
+          </div>
+        {/if}
+      </div>
+    {/snippet}
+
     <div class="card">
-      <div class="flex gap-2 mb-6 overflow-x-auto pb-2 border-b border-gray-200">
+      <div class="flex gap-1.5 mb-6 overflow-x-auto md:flex-wrap pb-3 border-b border-gray-200">
         {#each tabs as tab}
           <button
             onclick={() => (activeTab = tab.id)}
-            class="px-4 py-2 rounded-lg font-medium text-sm whitespace-nowrap transition-colors {activeTab === tab.id ? 'bg-emerald-600 text-white' : 'text-gray-600 hover:bg-gray-100'}"
+            class="px-3.5 py-2 rounded-lg font-medium text-sm whitespace-nowrap transition-colors {activeTab === tab.id ? 'bg-emerald-600 text-white' : 'text-gray-600 hover:bg-gray-100'}"
           >
             {tab.label}
           </button>
@@ -873,15 +1175,23 @@
           <div>
             {#if activeTab === 'diagnosis'}
               <span class="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-medium bg-blue-50 text-blue-700 border border-blue-200">
-                Data Global (ICD-10) — dipakai bersama oleh seluruh Puskesmas
+                Data Global (ICD-10 / ICD-9) — dipakai bersama oleh seluruh Puskesmas
               </span>
             {:else if activeTab === 'katalog_obat'}
               <span class="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-medium bg-blue-50 text-blue-700 border border-blue-200">
-                Katalog Obat Global (DOEN/Fornas/KFA) — referensi standar untuk disalin ke inventori Puskesmas
+                Katalog Obat &amp; BMHP Global — referensi standar untuk disalin ke inventori Puskesmas
               </span>
             {:else if activeTab === 'katalog_tarif'}
               <span class="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-medium bg-blue-50 text-blue-700 border border-blue-200">
-                Katalog Tarif Global (Perda/Standar) — referensi tindakan &amp; tarif untuk diaktifkan di tiap Puskesmas
+                Katalog Tarif Global — referensi tindakan &amp; tarif untuk diaktifkan di tiap Puskesmas
+              </span>
+            {:else if activeTab === 'katalog_lab'}
+              <span class="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-medium bg-blue-50 text-blue-700 border border-blue-200">
+                Katalog Pemeriksaan Laboratorium Global — pilihan tes &amp; nilai rujukan pada order Lab
+              </span>
+            {:else if activeTab === 'katalog_radiologi'}
+              <span class="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-medium bg-blue-50 text-blue-700 border border-blue-200">
+                Katalog Pemeriksaan Radiologi Global — pilihan modalitas &amp; tarif pada order Radiologi
               </span>
             {:else if activeTab === 'tarif'}
               <span class="text-xs text-gray-500">
@@ -961,14 +1271,14 @@
                   <path stroke-linecap="round" stroke-linejoin="round" d="M12 4.5v15m7.5-7.5h-15" />
                 </svg>
               </button>
-            {:else if activeTab === 'katalog_obat' || activeTab === 'katalog_tarif'}
-              {#if superAdmin}
+            {:else if activeTab === 'katalog_obat' || activeTab === 'katalog_tarif' || activeTab === 'katalog_lab' || activeTab === 'katalog_radiologi'}
+              {#if superAdmin || activeTab === 'katalog_lab' || activeTab === 'katalog_radiologi'}
                 <button
                   type="button"
                   onclick={openAdd}
                   class="btn-primary h-9 w-9 p-0"
-                  title="Tambah {activeTab === 'katalog_obat' ? 'Katalog Obat' : 'Katalog Tarif'}"
-                  aria-label="Tambah {activeTab === 'katalog_obat' ? 'Katalog Obat' : 'Katalog Tarif'}"
+                  title="Tambah {tabs.find((t) => t.id === activeTab)?.label}"
+                  aria-label="Tambah {tabs.find((t) => t.id === activeTab)?.label}"
                 >
                   <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.2">
                     <path stroke-linecap="round" stroke-linejoin="round" d="M12 4.5v15m7.5-7.5h-15" />
@@ -1006,7 +1316,7 @@
                 </tr>
               </thead>
               <tbody class="divide-y divide-gray-100">
-                {#each puskesmasList as pkm}
+                {#each slicePage(puskesmasList, 'puskesmas') as pkm}
                   <tr class="hover:bg-gray-50">
                     <td class="table-cell font-mono text-xs">
                       <div class="font-semibold text-gray-900">{pkm.code || '-'}</div>
@@ -1036,6 +1346,7 @@
               </tbody>
             </table>
           </div>
+          {@render paginationBar('puskesmas', puskesmasList.length)}
 
         {:else if activeTab === 'poli'}
           <div class="overflow-x-auto">
@@ -1054,7 +1365,7 @@
                 </tr>
               </thead>
               <tbody class="divide-y divide-gray-100">
-                {#each filteredClinics as c}
+                {#each slicePage(filteredClinics, 'poli') as c}
                   <tr class="hover:bg-gray-50">
                     {#if superAdmin}<td class="table-cell text-xs text-emerald-700 font-medium">{getPuskesmasName(c.puskesmas_id)}</td>{/if}
                     <td class="table-cell font-medium">{c.name}</td>
@@ -1072,6 +1383,7 @@
               </tbody>
             </table>
           </div>
+          {@render paginationBar('poli', filteredClinics.length)}
 
         {:else if activeTab === 'dokter'}
           <div class="overflow-x-auto">
@@ -1088,7 +1400,7 @@
                 </tr>
               </thead>
               <tbody class="divide-y divide-gray-100">
-                {#each filteredEmployees as e}
+                {#each slicePage(filteredEmployees, 'dokter') as e}
                   <tr class="hover:bg-gray-50">
                     {#if superAdmin}<td class="table-cell text-xs text-emerald-700 font-medium">{getPuskesmasName(e.puskesmas_id)}</td>{/if}
                     <td class="table-cell font-mono text-xs">{e.employee_id}</td>
@@ -1104,6 +1416,7 @@
               </tbody>
             </table>
           </div>
+          {@render paginationBar('dokter', filteredEmployees.length)}
 
         {:else if activeTab === 'pasien'}
           <div class="overflow-x-auto">
@@ -1119,7 +1432,7 @@
                 </tr>
               </thead>
               <tbody class="divide-y divide-gray-100">
-                {#each filteredPatients as p}
+                {#each slicePage(filteredPatients, 'pasien') as p}
                   <tr class="hover:bg-gray-50">
                     {#if superAdmin}<td class="table-cell text-xs text-emerald-700 font-medium">{getPuskesmasName(p.puskesmas_id)}</td>{/if}
                     <td class="table-cell font-mono text-xs">{p.no_rm}</td>
@@ -1132,8 +1445,21 @@
               </tbody>
             </table>
           </div>
+          {@render paginationBar('pasien', filteredPatients.length)}
 
         {:else if activeTab === 'obat'}
+          <div class="mb-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+            <input
+              type="text"
+              bind:value={drugSearch}
+              oninput={() => runMasterSearch('obat')}
+              placeholder="Cari nama obat, generik, atau kategori..."
+              class="input-field max-w-md"
+            />
+            <span class="text-xs text-gray-500">
+              Total: {masterTotals.drugs.toLocaleString('id-ID')} item
+            </span>
+          </div>
           <div class="overflow-x-auto">
             <table class="w-full">
               <thead>
@@ -1182,15 +1508,20 @@
               </tbody>
             </table>
           </div>
+          {@render paginationBar('obat', masterTotals.drugs)}
 
         {:else if activeTab === 'katalog_obat'}
-          <div class="mb-4">
+          <div class="mb-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
             <input
               type="text"
               bind:value={catalogSearch}
+              oninput={() => runMasterSearch('katalog_obat')}
               placeholder="Cari nama obat, generik, kategori, atau kode KFA di katalog global..."
               class="input-field max-w-md"
             />
+            <span class="text-xs text-gray-500">
+              Total: {masterTotals.drugCatalogs.toLocaleString('id-ID')} item
+            </span>
           </div>
           <div class="overflow-x-auto">
             <table class="w-full">
@@ -1234,8 +1565,21 @@
               </tbody>
             </table>
           </div>
+          {@render paginationBar('katalog_obat', masterTotals.drugCatalogs)}
 
         {:else if activeTab === 'tarif'}
+          <div class="mb-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+            <input
+              type="text"
+              bind:value={tariffSearch}
+              oninput={() => runMasterSearch('tarif')}
+              placeholder="Cari nama tindakan atau kategori tarif..."
+              class="input-field max-w-md"
+            />
+            <span class="text-xs text-gray-500">
+              Total: {masterTotals.tariffs.toLocaleString('id-ID')} item
+            </span>
+          </div>
           <div class="overflow-x-auto">
             <table class="w-full">
               <thead>
@@ -1273,15 +1617,20 @@
               </tbody>
             </table>
           </div>
+          {@render paginationBar('tarif', masterTotals.tariffs)}
 
         {:else if activeTab === 'katalog_tarif'}
-          <div class="mb-4">
+          <div class="mb-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
             <input
               type="text"
               bind:value={tariffCatalogSearch}
+              oninput={() => runMasterSearch('katalog_tarif')}
               placeholder="Cari nama tindakan, kategori, kode, atau poli default..."
               class="input-field max-w-md"
             />
+            <span class="text-xs text-gray-500">
+              Total: {masterTotals.tariffCatalogs.toLocaleString('id-ID')} item
+            </span>
           </div>
           <div class="overflow-x-auto">
             <table class="w-full">
@@ -1319,8 +1668,126 @@
               </tbody>
             </table>
           </div>
+          {@render paginationBar('katalog_tarif', masterTotals.tariffCatalogs)}
+
+        {:else if activeTab === 'katalog_lab'}
+          <div class="mb-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+            <input
+              type="text"
+              bind:value={labSearch}
+              oninput={() => runMasterSearch('katalog_lab')}
+              placeholder="Cari nama pemeriksaan lab, kategori, kode, atau metode..."
+              class="input-field max-w-md"
+            />
+            <span class="text-xs text-gray-500">
+              Total: {masterTotals.labCatalogs.toLocaleString('id-ID')} pemeriksaan
+            </span>
+          </div>
+          <div class="overflow-x-auto">
+            <table class="w-full">
+              <thead>
+                <tr>
+                  <th class="table-header px-4 py-3 text-left">Kode / Kategori</th>
+                  <th class="table-header px-4 py-3 text-left">Nama Pemeriksaan</th>
+                  <th class="table-header px-4 py-3 text-left">Nilai Normal / Satuan</th>
+                  <th class="table-header px-4 py-3 text-left">Metode</th>
+                  <th class="table-header px-4 py-3 text-left">Tarif</th>
+                  <th class="table-header px-4 py-3 text-left">Status</th>
+                  <th class="table-header px-4 py-3 text-left">Aksi</th>
+                </tr>
+              </thead>
+              <tbody class="divide-y divide-gray-100">
+                {#each labCatalogs as lab}
+                  <tr class="hover:bg-gray-50">
+                    <td class="table-cell text-xs">
+                      <div class="font-mono text-gray-500">{lab.kode_lab || `#${lab.id}`}</div>
+                      <span class="badge badge-gray mt-0.5">{lab.category || 'Lainnya'}</span>
+                    </td>
+                    <td class="table-cell font-medium text-gray-900">{lab.test_name}</td>
+                    <td class="table-cell text-xs text-gray-600">
+                      {lab.normal_value || '-'} {lab.unit ? `(${lab.unit})` : ''}
+                    </td>
+                    <td class="table-cell text-xs text-gray-500">{lab.metode || '-'}</td>
+                    <td class="table-cell font-medium">Rp {(lab.price || 0).toLocaleString('id-ID')}</td>
+                    <td class="table-cell">
+                      <span class="badge {lab.is_active ? 'badge-success' : 'badge-gray'}">
+                        {lab.is_active ? 'Aktif' : 'Nonaktif'}
+                      </span>
+                    </td>
+                    <td class="table-cell">
+                      {@render rowActions(lab)}
+                    </td>
+                  </tr>
+                {/each}
+              </tbody>
+            </table>
+          </div>
+          {@render paginationBar('katalog_lab', masterTotals.labCatalogs)}
+
+        {:else if activeTab === 'katalog_radiologi'}
+          <div class="mb-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+            <input
+              type="text"
+              bind:value={radiologySearch}
+              oninput={() => runMasterSearch('katalog_radiologi')}
+              placeholder="Cari nama pemeriksaan radiologi, modalitas (X-Ray/USG/CT), atau kategori..."
+              class="input-field max-w-md"
+            />
+            <span class="text-xs text-gray-500">
+              Total: {masterTotals.radiologyCatalogs.toLocaleString('id-ID')} pemeriksaan
+            </span>
+          </div>
+          <div class="overflow-x-auto">
+            <table class="w-full">
+              <thead>
+                <tr>
+                  <th class="table-header px-4 py-3 text-left">Modalitas</th>
+                  <th class="table-header px-4 py-3 text-left">Nama Pemeriksaan</th>
+                  <th class="table-header px-4 py-3 text-left">Kategori</th>
+                  <th class="table-header px-4 py-3 text-left">Persiapan</th>
+                  <th class="table-header px-4 py-3 text-left">Tarif</th>
+                  <th class="table-header px-4 py-3 text-left">Status</th>
+                  <th class="table-header px-4 py-3 text-left">Aksi</th>
+                </tr>
+              </thead>
+              <tbody class="divide-y divide-gray-100">
+                {#each radiologyCatalogs as rad}
+                  <tr class="hover:bg-gray-50">
+                    <td class="table-cell">
+                      <span class="badge badge-info">{rad.modality || 'X-Ray'}</span>
+                    </td>
+                    <td class="table-cell font-medium text-gray-900">{rad.test_name}</td>
+                    <td class="table-cell text-xs text-gray-600">{rad.category || '-'}</td>
+                    <td class="table-cell text-xs text-gray-500 max-w-xs truncate">{rad.preparation || '-'}</td>
+                    <td class="table-cell font-medium">Rp {(rad.price || 0).toLocaleString('id-ID')}</td>
+                    <td class="table-cell">
+                      <span class="badge {rad.is_active ? 'badge-success' : 'badge-gray'}">
+                        {rad.is_active ? 'Aktif' : 'Nonaktif'}
+                      </span>
+                    </td>
+                    <td class="table-cell">
+                      {@render rowActions(rad, { canEdit: true, canDelete: true })}
+                    </td>
+                  </tr>
+                {/each}
+              </tbody>
+            </table>
+          </div>
+          {@render paginationBar('katalog_radiologi', masterTotals.radiologyCatalogs)}
 
         {:else if activeTab === 'diagnosis'}
+          <div class="mb-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+            <input
+              type="text"
+              bind:value={diagnosisSearch}
+              oninput={() => runMasterSearch('diagnosis')}
+              placeholder="Cari kode ICD, nama diagnosa, kategori, atau kode BPJS..."
+              class="input-field max-w-md"
+            />
+            <span class="text-xs text-gray-500">
+              Total: {masterTotals.diagnoses.toLocaleString('id-ID')} kode diagnosa
+            </span>
+          </div>
           <div class="overflow-x-auto">
             <table class="w-full">
               <thead>
@@ -1345,6 +1812,7 @@
               </tbody>
             </table>
           </div>
+          {@render paginationBar('diagnosis', masterTotals.diagnoses)}
 
         {:else if activeTab === 'user'}
           <div class="overflow-x-auto">
@@ -1361,7 +1829,7 @@
                 </tr>
               </thead>
               <tbody class="divide-y divide-gray-100">
-                {#each filteredProfiles as u}
+                {#each slicePage(filteredProfiles, 'user') as u}
                   <tr class="hover:bg-gray-50">
                     <td class="table-cell font-medium">{u.full_name}</td>
                     <td class="table-cell text-gray-500">{u.email || '-'}</td>
@@ -1391,6 +1859,7 @@
               </tbody>
             </table>
           </div>
+          {@render paginationBar('user', filteredProfiles.length)}
         {/if}
       {/if}
     </div>
@@ -1650,6 +2119,51 @@
             <div><label class="label">Tarif Standar (Rp)</label><input type="number" min="0" bind:value={form.default_price} class="input-field" /></div>
             <div><label class="label">Poli Default (Opsional)</label><input type="text" bind:value={form.default_clinic_name} class="input-field" placeholder="Contoh: Poli Gigi" /></div>
           </div>
+
+        {:else if activeTab === 'katalog_lab'}
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div><label class="label">Kode Lab (Opsional)</label><input type="text" bind:value={form.kode_lab} class="input-field" placeholder="LAB-001" /></div>
+            <div>
+              <label class="label">Kategori *</label>
+              <input type="text" list="lab-cat-list" bind:value={form.category} class="input-field" placeholder="Kimia Darah" />
+              <datalist id="lab-cat-list">
+                {#each LAB_CATEGORIES as lc}<option value={lc}></option>{/each}
+              </datalist>
+            </div>
+          </div>
+          <div><label class="label">Nama Pemeriksaan Lab *</label><input type="text" bind:value={form.test_name} class="input-field" /></div>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div><label class="label">Nilai Normal / Rujukan</label><input type="text" bind:value={form.normal_value} class="input-field" placeholder="70-110 mg/dL" /></div>
+            <div><label class="label">Satuan</label><input type="text" bind:value={form.unit} class="input-field" placeholder="mg/dL" /></div>
+          </div>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div><label class="label">Metode</label><input type="text" bind:value={form.metode} class="input-field" placeholder="Spektrofotometri / POCT" /></div>
+            <div><label class="label">Tarif (Rp)</label><input type="number" min="0" bind:value={form.price} class="input-field" /></div>
+          </div>
+          <div><label class="label">Keterangan</label><input type="text" bind:value={form.description} class="input-field" /></div>
+          <label class="flex items-center gap-2 text-sm text-gray-700 pt-1">
+            <input type="checkbox" bind:checked={form.is_active} class="rounded border-gray-300 text-emerald-600 focus:ring-emerald-500" />
+            Pemeriksaan Aktif
+          </label>
+
+        {:else if activeTab === 'katalog_radiologi'}
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label class="label">Modalitas *</label>
+              <select bind:value={form.modality} class="select-field">
+                {#each RADIOLOGY_MODALITIES as m}<option value={m}>{m}</option>{/each}
+              </select>
+            </div>
+            <div><label class="label">Kategori</label><input type="text" bind:value={form.category} class="input-field" placeholder="Radiologi / USG" /></div>
+          </div>
+          <div><label class="label">Nama Pemeriksaan Radiologi *</label><input type="text" bind:value={form.test_name} class="input-field" /></div>
+          <div><label class="label">Tarif (Rp)</label><input type="number" min="0" bind:value={form.price} class="input-field" /></div>
+          <div><label class="label">Persiapan Pasien</label><input type="text" bind:value={form.preparation} class="input-field" placeholder="Lepaskan benda logam / puasa 4 jam..." /></div>
+          <div><label class="label">Keterangan</label><input type="text" bind:value={form.description} class="input-field" /></div>
+          <label class="flex items-center gap-2 text-sm text-gray-700 pt-1">
+            <input type="checkbox" bind:checked={form.is_active} class="rounded border-gray-300 text-emerald-600 focus:ring-emerald-500" />
+            Pemeriksaan Aktif
+          </label>
 
         {:else if activeTab === 'diagnosis'}
           <div><label class="label">Kode ICD</label><input type="text" bind:value={form.code} class="input-field" /></div>

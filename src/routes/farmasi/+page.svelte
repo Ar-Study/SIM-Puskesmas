@@ -78,6 +78,23 @@
     })
   );
 
+  async function fetchAllActive(table, orderCol = 'name') {
+    const out = [];
+    for (let from = 0; from < 10000; from += 1000) {
+      const { data, error } = await supabase
+        .from(table)
+        .select('*')
+        .eq('is_active', true)
+        .order(orderCol)
+        .range(from, from + 999);
+      if (error) throw error;
+      if (!data || data.length === 0) break;
+      out.push(...data);
+      if (data.length < 1000) break;
+    }
+    return out;
+  }
+
   async function loadData(dateValue = filterDate) {
     loading = true;
     try {
@@ -107,20 +124,19 @@
         prescQuery = prescQuery.limit(200);
       }
 
-      const [prescRes, drugsRes, catalogRes, batchRes, logRes] = await Promise.all([
+      const [prescRes, allDrugs, allCatalogs, batchRes, logRes] = await Promise.all([
         prescQuery,
-        supabase.from('drugs').select('*').eq('is_active', true).order('name'),
-        supabase.from('drug_catalogs').select('*').eq('is_active', true).order('name'),
+        fetchAllActive('drugs', 'name'),
+        fetchAllActive('drug_catalogs', 'name'),
         supabase.from('drug_batches').select('*, drugs(name, unit)').order('expiry_date', { ascending: true }),
         supabase.from('drug_stock_logs').select('*, drugs(name, unit)').order('created_at', { ascending: false }).limit(50)
       ]);
 
       if (prescRes.error) throw prescRes.error;
-      if (drugsRes.error) throw drugsRes.error;
 
       prescriptions = prescRes.data || [];
-      drugs = drugsRes.data || [];
-      drugCatalogs = catalogRes.data || [];
+      drugs = allDrugs;
+      drugCatalogs = allCatalogs;
       drugBatches = batchRes.data || [];
       stockLogs = logRes.data || [];
     } catch (e) {
@@ -409,7 +425,7 @@
                 </tr>
               </thead>
               <tbody class="divide-y divide-gray-100">
-                {#each filteredDrugs as drug}
+                {#each filteredDrugs.slice(0, 150) as drug}
                   <tr class="hover:bg-gray-50">
                     <td class="table-cell">
                       <div class="font-medium text-gray-900">{drug.name}</div>
@@ -448,6 +464,11 @@
               </tbody>
             </table>
           </div>
+          {#if filteredDrugs.length > 150}
+            <p class="mt-3 text-xs text-gray-500 text-right">
+              Menampilkan 150 dari {filteredDrugs.length.toLocaleString('id-ID')} item obat & BMHP. Gunakan kolom pencarian untuk menyaring item tertentu.
+            </p>
+          {/if}
         {/if}
       </div>
 

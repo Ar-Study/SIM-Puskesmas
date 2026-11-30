@@ -19,6 +19,8 @@
   let selectedOrder = $state(null);
   let analysisResults = $state({});
   let saving = $state(false);
+  let saveError = $state('');
+  let extraParamId = $state('');
 
   let filteredOrders = $derived(
     orders.filter(o => {
@@ -79,56 +81,116 @@
 
   async function selectOrder(order) {
     selectedOrder = order;
+    saveError = '';
+    extraParamId = '';
     analysisResults = {};
+
     if (order.lab_analysis && order.lab_analysis.length > 0) {
       order.lab_analysis.forEach(a => {
-        analysisResults[a.id] = { result: a.result || '', flag: a.flag || '' };
+        const matchedCat = catalog.find(c =>
+          c.test_name?.toLowerCase().trim() === a.analysis_name?.toLowerCase().trim()
+        );
+        analysisResults[a.id] = {
+          analysis_name: a.analysis_name || order.test_name,
+          normal_value: a.normal_value || matchedCat?.normal_value || '',
+          unit: a.unit || matchedCat?.unit || '',
+          category: a.category || order.category || matchedCat?.category || '',
+          result: a.result || '',
+          flag: a.flag || ''
+        };
       });
     } else {
-      const items = catalog.filter(c => c.category === order.category);
-      if (items.length > 0) {
-        items.forEach(item => {
-          analysisResults[`new_${item.id}`] = {
-            analysis_name: item.test_name,
-            normal_value: item.normal_value,
-            unit: item.unit,
-            result: '',
-            flag: '',
-            category: item.category
-          };
-        });
+      const matchedOrder =
+        catalog.find(c => order.catalog_id && c.id === order.catalog_id) ||
+        catalog.find(c => c.test_name?.toLowerCase().trim() === order.test_name?.toLowerCase().trim());
+
+      if (matchedOrder) {
+        analysisResults[`new_${matchedOrder.id}`] = {
+          analysis_name: matchedOrder.test_name,
+          normal_value: matchedOrder.normal_value || '',
+          unit: matchedOrder.unit || '',
+          result: '',
+          flag: '',
+          category: matchedOrder.category || order.category || ''
+        };
+      } else {
+        analysisResults['new_ordered'] = {
+          analysis_name: order.test_name,
+          normal_value: '',
+          unit: '',
+          result: '',
+          flag: '',
+          category: order.category || ''
+        };
       }
     }
+  }
+
+  function addExtraParameter() {
+    if (!extraParamId) return;
+    const item = catalog.find(c => String(c.id) === String(extraParamId));
+    if (!item) return;
+    const key = `new_${item.id}`;
+    const alreadyExists = Object.values(analysisResults).some(
+      a => a.analysis_name?.toLowerCase().trim() === item.test_name?.toLowerCase().trim()
+    );
+    if (!alreadyExists) {
+      analysisResults = {
+        ...analysisResults,
+        [key]: {
+          analysis_name: item.test_name,
+          normal_value: item.normal_value || '',
+          unit: item.unit || '',
+          result: '',
+          flag: '',
+          category: item.category || selectedOrder?.category || ''
+        }
+      };
+    }
+    extraParamId = '';
   }
 
   async function saveResults() {
     if (!selectedOrder) return;
     saving = true;
+    saveError = '';
     try {
       for (const [key, val] of Object.entries(analysisResults)) {
+        if (!val.result || !String(val.result).trim()) continue;
         if (key.startsWith('new_')) {
-          if (!val.result) continue;
-          await supabase.from('lab_analysis').insert({
+          const { error } = await supabase.from('lab_analysis').insert({
             lab_order_id: selectedOrder.id,
             analysis_name: val.analysis_name,
             category: val.category,
-            normal_value: val.normal_value,
-            result: val.result,
-            unit: val.unit,
-            flag: val.flag
+            normal_value: val.normal_value || null,
+            result: String(val.result).trim(),
+            unit: val.unit || null,
+            flag: val.flag || null
           });
+          if (error) throw error;
         } else {
-          if (!val.result) continue;
-          await supabase.from('lab_analysis').update({ result: val.result, flag: val.flag }).eq('id', parseInt(key));
+          const { error } = await supabase
+            .from('lab_analysis')
+            .update({
+              result: String(val.result).trim(),
+              flag: val.flag || null
+            })
+            .eq('id', parseInt(key, 10));
+          if (error) throw error;
         }
       }
 
-      await supabase.from('lab_orders').update({ status: 'completed', completed_at: new Date().toISOString() }).eq('id', selectedOrder.id);
+      const { error: orderErr } = await supabase
+        .from('lab_orders')
+        .update({ status: 'completed', completed_at: new Date().toISOString() })
+        .eq('id', selectedOrder.id);
+      if (orderErr) throw orderErr;
 
       selectedOrder = null;
       await loadOrders();
     } catch (e) {
       console.error('Gagal menyimpan:', e);
+      saveError = e.message || 'Gagal menyimpan hasil laboratorium';
     } finally {
       saving = false;
     }
@@ -137,6 +199,8 @@
   function closeDetail() {
     selectedOrder = null;
     analysisResults = {};
+    saveError = '';
+    extraParamId = '';
   }
 
   $effect(() => {
@@ -286,36 +350,58 @@
           </button>
         </div>
       </div>
-      <div class="p-6">
+      <div class="p-6 space-y-4">
+        {#if saveError}
+          <div class="p-3 bg-red-50 border border-red-200 rounded-lg text-sm text-red-600">{saveError}</div>
+        {/if}
         {#if Object.keys(analysisResults).length === 0}
           <p class="text-center text-gray-500 py-4">Tidak ada item analisis untuk pemeriksaan ini</p>
         {:else}
           <div class="space-y-3">
             {#each Object.entries(analysisResults) as [key, item]}
-              <div class="flex items-center gap-4 p-3 bg-gray-50 rounded-lg">
-                <div class="flex-1">
-                  <p class="text-sm font-medium text-gray-700">{item.analysis_name || key}</p>
+              <div class="flex flex-col sm:flex-row sm:items-center gap-3 p-3 bg-gray-50 rounded-lg">
+                <div class="flex-1 min-w-0">
+                  <p class="text-sm font-medium text-gray-800">{item.analysis_name || selectedOrder.test_name}</p>
                   <p class="text-xs text-gray-500">Normal: {item.normal_value || '-'} {item.unit || ''}</p>
                 </div>
-                <input
-                  type="text"
-                  bind:value={item.result}
-                  placeholder="Hasil"
-                  class="w-32 px-3 py-1.5 rounded-lg border border-gray-300 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
-                />
-                <select
-                  bind:value={item.flag}
-                  class="w-24 px-2 py-1.5 rounded-lg border border-gray-300 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
-                >
-                  <option value="">-</option>
-                  <option value="high">Tinggi</option>
-                  <option value="low">Rendah</option>
-                  <option value="normal">Normal</option>
-                </select>
+                <div class="flex items-center gap-2">
+                  <input
+                    type="text"
+                    bind:value={item.result}
+                    placeholder="Hasil"
+                    class="w-32 px-3 py-1.5 rounded-lg border border-gray-300 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                  />
+                  <select
+                    bind:value={item.flag}
+                    class="w-24 px-2 py-1.5 rounded-lg border border-gray-300 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                  >
+                    <option value="">-</option>
+                    <option value="high">Tinggi</option>
+                    <option value="low">Rendah</option>
+                    <option value="normal">Normal</option>
+                  </select>
+                </div>
               </div>
             {/each}
           </div>
         {/if}
+
+        <div class="pt-3 border-t border-gray-100 flex flex-col sm:flex-row gap-2">
+          <select bind:value={extraParamId} class="select-field text-sm flex-1">
+            <option value="">+ Tambah parameter pemeriksaan lain...</option>
+            {#each catalog as c}
+              <option value={c.id}>{c.test_name} ({c.category || 'Lab'})</option>
+            {/each}
+          </select>
+          <button
+            type="button"
+            onclick={addExtraParameter}
+            disabled={!extraParamId}
+            class="btn-secondary text-sm shrink-0 disabled:opacity-50"
+          >
+            Tambah Parameter
+          </button>
+        </div>
       </div>
       <div class="p-6 border-t border-gray-200 flex justify-end gap-3">
         <button onclick={closeDetail} class="btn-secondary">Batal</button>
