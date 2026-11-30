@@ -3,7 +3,7 @@
   import { goto } from '$app/navigation';
   import { base } from '$app/paths';
   import { supabase } from '$lib/supabase';
-  import { generateNoRegistration, generateVisitId, generateQueueNumber, debounce } from '$lib/utils/helpers';
+  import { generateNoRegistration, generateVisitId, generateQueueNumber, debounce, filterClinicalPolis } from '$lib/utils/helpers';
 
   let loading = $state(false);
   let saving = $state(false);
@@ -186,7 +186,7 @@
         supabase.from('payors').select('*').eq('is_active', true).order('name')
       ]);
 
-      clinics = clinicRes.data || [];
+      clinics = filterClinicalPolis(clinicRes.data || []);
       doctors = doctorRes.data || [];
       payors = payorRes.data || [];
     } catch (e) {

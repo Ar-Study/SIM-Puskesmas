@@ -417,115 +417,119 @@
       <header
         class="print:hidden sticky top-0 z-30 border-b border-gray-200/80 bg-white/95 px-4 backdrop-blur supports-[backdrop-filter]:bg-white/85 lg:px-5"
       >
-        <div class="flex h-[68px] items-center gap-2 sm:gap-3">
-          <button
-            type="button"
-            class="flex h-9 w-9 items-center justify-center rounded-lg border border-gray-200/80 bg-gray-50 text-gray-500 shadow-card transition-colors hover:border-primary-300 hover:bg-primary-50 hover:text-primary-600 lg:hidden"
-            onclick={() => (sidebarOpen = !sidebarOpen)}
-            aria-label="Buka menu navigasi"
-          >
-            <svg class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
-              <path stroke-linecap="round" stroke-linejoin="round" d="M3.75 6.75h16.5M3.75 12h16.5m-16.5 5.25h16.5" />
-            </svg>
-          </button>
-
-          <button
-            type="button"
-            class="hidden h-9 w-9 items-center justify-center rounded-lg border border-gray-200/80 bg-gray-50 text-gray-500 shadow-card transition-colors hover:border-primary-300 hover:bg-primary-50 hover:text-primary-600 lg:flex"
-            onclick={() => (sidebarCollapsed = !sidebarCollapsed)}
-            aria-label={sidebarCollapsed ? "Perluas sidebar" : "Kecilkan sidebar"}
-          >
-            {#if sidebarCollapsed}
-              <svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+        <div class="flex h-[68px] items-center justify-between gap-3">
+          <div class="flex flex-1 items-center gap-2 sm:gap-3 min-w-0">
+            <button
+              type="button"
+              class="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-gray-200/80 bg-gray-50 text-gray-500 shadow-card transition-colors hover:border-primary-300 hover:bg-primary-50 hover:text-primary-600 lg:hidden"
+              onclick={() => (sidebarOpen = !sidebarOpen)}
+              aria-label="Buka menu navigasi"
+            >
+              <svg class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
                 <path stroke-linecap="round" stroke-linejoin="round" d="M3.75 6.75h16.5M3.75 12h16.5m-16.5 5.25h16.5" />
               </svg>
-            {:else}
-              <svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
-                <path stroke-linecap="round" stroke-linejoin="round" d="M15.75 19.5 8.25 12l7.5-7.5" />
-              </svg>
-            {/if}
-          </button>
+            </button>
 
-          <!-- Quick Menu Search (Ctrl + K) -->
-          <div class="relative flex-1 max-w-xl">
-            {#if searchOpen}
-              <button
-                type="button"
-                class="fixed inset-0 z-30"
-                onclick={() => (searchOpen = false)}
-                aria-label="Tutup pencarian"
-              ></button>
-              <div class="relative z-40">
-                <div class="flex h-10 items-center gap-2 rounded-xl border border-primary-300 bg-white px-3 shadow-card ring-4 ring-primary-500/10">
-                  <svg class="h-4 w-4 text-gray-400 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+            <button
+              type="button"
+              class="hidden h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-gray-200/80 bg-gray-50 text-gray-500 shadow-card transition-colors hover:border-primary-300 hover:bg-primary-50 hover:text-primary-600 lg:flex"
+              onclick={() => (sidebarCollapsed = !sidebarCollapsed)}
+              aria-label={sidebarCollapsed ? "Perluas sidebar" : "Kecilkan sidebar"}
+            >
+              {#if sidebarCollapsed}
+                <svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M3.75 6.75h16.5M3.75 12h16.5m-16.5 5.25h16.5" />
+                </svg>
+              {:else}
+                <svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M15.75 19.5 8.25 12l7.5-7.5" />
+                </svg>
+              {/if}
+            </button>
+
+            <!-- Quick Menu Search (Ctrl + K) -->
+            <div class="relative flex-1 max-w-md lg:max-w-lg min-w-0">
+              {#if searchOpen}
+                <button
+                  type="button"
+                  class="fixed inset-0 z-30"
+                  onclick={() => (searchOpen = false)}
+                  aria-label="Tutup pencarian"
+                ></button>
+                <div class="relative z-40">
+                  <div class="flex h-10 items-center gap-2 rounded-xl border border-primary-300 bg-white px-3 shadow-card ring-4 ring-primary-500/10">
+                    <svg class="h-4 w-4 text-gray-400 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                      <path stroke-linecap="round" stroke-linejoin="round" d="m21 21-5.197-5.197m0 0A7.5 7.5 0 1 0 5.196 5.196a7.5 7.5 0 0 0 10.607 10.607Z" />
+                    </svg>
+                    <input
+                      bind:this={searchInputEl}
+                      type="text"
+                      bind:value={searchQuery}
+                      placeholder="Cari menu layanan, farmasi, kasir, laporan..."
+                      class="flex-1 bg-transparent text-sm outline-none placeholder:text-gray-400 min-w-0"
+                      onkeydown={(e) => {
+                        if (e.key === "Enter" && quickSearchResults.length > 0) {
+                          navigateFromSearch(quickSearchResults[0].href);
+                        }
+                      }}
+                    />
+                  </div>
+                  <div class="absolute left-0 right-0 top-full mt-2 max-h-72 overflow-y-auto rounded-xl border border-gray-200 bg-white p-1.5 shadow-dropdown z-50">
+                    {#each quickSearchResults as item}
+                      <button
+                        type="button"
+                        onclick={() => navigateFromSearch(item.href)}
+                        class="flex w-full items-center justify-between rounded-lg px-3 py-2 text-left text-sm hover:bg-primary-50 hover:text-primary-700 transition-colors"
+                      >
+                        <span class="font-medium text-gray-800">{item.label}</span>
+                        <span class="text-2xs text-gray-400 uppercase tracking-wider">{item.group}</span>
+                      </button>
+                    {:else}
+                      <p class="px-3 py-4 text-center text-xs text-gray-400">Menu tidak ditemukan</p>
+                    {/each}
+                  </div>
+                </div>
+              {:else}
+                <button
+                  type="button"
+                  onclick={openQuickSearch}
+                  class="flex h-10 w-full items-center gap-2 rounded-xl border border-gray-200/80 bg-[#f9fafb] px-3 text-sm text-gray-500 shadow-card transition-colors hover:border-primary-300 hover:text-gray-800"
+                  aria-label="Cari menu cepat"
+                >
+                  <svg class="h-4 w-4 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
                     <path stroke-linecap="round" stroke-linejoin="round" d="m21 21-5.197-5.197m0 0A7.5 7.5 0 1 0 5.196 5.196a7.5 7.5 0 0 0 10.607 10.607Z" />
                   </svg>
-                  <input
-                    bind:this={searchInputEl}
-                    type="text"
-                    bind:value={searchQuery}
-                    placeholder="Cari menu layanan, farmasi, kasir, laporan..."
-                    class="flex-1 bg-transparent text-sm outline-none placeholder:text-gray-400 min-w-0"
-                    onkeydown={(e) => {
-                      if (e.key === "Enter" && quickSearchResults.length > 0) {
-                        navigateFromSearch(quickSearchResults[0].href);
-                      }
-                    }}
-                  />
-                </div>
-                <div class="absolute left-0 right-0 top-full mt-2 max-h-72 overflow-y-auto rounded-xl border border-gray-200 bg-white p-1.5 shadow-dropdown z-50">
-                  {#each quickSearchResults as item}
-                    <button
-                      type="button"
-                      onclick={() => navigateFromSearch(item.href)}
-                      class="flex w-full items-center justify-between rounded-lg px-3 py-2 text-left text-sm hover:bg-primary-50 hover:text-primary-700 transition-colors"
-                    >
-                      <span class="font-medium text-gray-800">{item.label}</span>
-                      <span class="text-2xs text-gray-400 uppercase tracking-wider">{item.group}</span>
-                    </button>
-                  {:else}
-                    <p class="px-3 py-4 text-center text-xs text-gray-400">Menu tidak ditemukan</p>
-                  {/each}
-                </div>
-              </div>
-            {:else}
-              <button
-                type="button"
-                onclick={openQuickSearch}
-                class="flex h-10 w-full items-center gap-2 rounded-xl border border-gray-200/80 bg-[#f9fafb] px-3 text-sm text-gray-500 shadow-card transition-colors hover:border-primary-300 hover:text-gray-800"
-                aria-label="Cari menu cepat"
-              >
-                <svg class="h-4 w-4 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
-                  <path stroke-linecap="round" stroke-linejoin="round" d="m21 21-5.197-5.197m0 0A7.5 7.5 0 1 0 5.196 5.196a7.5 7.5 0 0 0 10.607 10.607Z" />
-                </svg>
-                <span class="hidden flex-1 text-left truncate sm:inline">
-                  Cari menu layanan, farmasi, laporan...
-                </span>
-                <kbd class="ml-auto hidden rounded-md border border-gray-200 bg-white px-1.5 py-0.5 text-2xs font-semibold text-gray-500 sm:inline">
-                  Ctrl K
-                </kbd>
-              </button>
-            {/if}
+                  <span class="hidden flex-1 text-left truncate sm:inline">
+                    Cari menu layanan, farmasi, laporan...
+                  </span>
+                  <kbd class="ml-auto hidden rounded-md border border-gray-200 bg-white px-1.5 py-0.5 text-2xs font-semibold text-gray-500 sm:inline shrink-0">
+                    Ctrl K
+                  </kbd>
+                </button>
+              {/if}
+            </div>
           </div>
 
-          <!-- Puskesmas Tenant Pill -->
-          {#if profile?.puskesmas?.name}
-            <span
-              class="hidden xl:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-emerald-50 text-emerald-700 border border-emerald-200/80 max-w-[220px] truncate"
-            >
-              <span class="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0"></span>
-              <span class="truncate">{profile.puskesmas.name}</span>
-            </span>
-          {:else if profile?.role === "super_admin"}
-            <span
-              class="hidden xl:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-primary-50 text-primary-700 border border-primary-200"
-            >
-              Super Admin
-            </span>
-          {/if}
+          <!-- Right Controls (Puskesmas Pill + Actions + User Menu) -->
+          <div class="ml-auto flex items-center gap-2 sm:gap-2.5 shrink-0">
+            <!-- Puskesmas Tenant Pill -->
+            {#if profile?.puskesmas?.name}
+              <span
+                class="hidden xl:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-emerald-50 text-emerald-700 border border-emerald-200/80 max-w-[220px] truncate shrink-0"
+              >
+                <span class="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0"></span>
+                <span class="truncate">{profile.puskesmas.name}</span>
+              </span>
+            {:else if profile?.role === "super_admin"}
+              <span
+                class="hidden xl:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-primary-50 text-primary-700 border border-primary-200 shrink-0"
+              >
+                Super Admin
+              </span>
+            {/if}
 
-          <!-- Header Actions -->
-          <div class="flex items-center gap-2">
+            <!-- Header Actions -->
+            <div class="flex items-center gap-2 shrink-0">
             <button
               type="button"
               onclick={toggleFullscreen}
@@ -639,6 +643,7 @@
                 </div>
               {/if}
             </div>
+          </div>
           </div>
         </div>
       </header>

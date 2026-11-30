@@ -1459,7 +1459,7 @@
             <div class="pt-3 border-t border-gray-200 space-y-3">
               <label class="flex items-center gap-2 text-sm text-gray-700">
                 <input type="checkbox" bind:checked={form.seed_default_clinics} class="rounded border-gray-300 text-emerald-600 focus:ring-emerald-500" />
-                Isi poli &amp; tarif standar otomatis (Poli Umum, Gigi, KIA, Anak, IGD, Lab, Farmasi + Tarif Standar)
+                Isi poli &amp; tarif standar otomatis (Poli Umum, Gigi, KIA, Anak, IGD + Tarif Standar)
               </label>
 
               <label class="flex items-center gap-2 text-sm font-medium text-gray-900">

@@ -32,7 +32,9 @@ const MIGRATIONS = [
   '013_hybrid_tariff_catalog.sql',
   '014_fix_billing_rls.sql',
   '015_unique_invoice_and_billing_sync.sql',
-  '016_igd_triage_lab_delete_and_radiology.sql'
+  '016_igd_triage_lab_delete_and_radiology.sql',
+  '017_seed_dummy_scenarios.sql',
+  '018_remove_non_poli_clinics.sql'
 ];
 
 async function migrate() {

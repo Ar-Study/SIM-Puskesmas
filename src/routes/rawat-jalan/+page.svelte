@@ -2,7 +2,7 @@
   import { goto } from '$app/navigation';
   import { base } from '$app/paths';
   import { supabase } from '$lib/supabase';
-  import { formatDate, isIgdClinic, isIgdVisit } from '$lib/utils/helpers';
+  import { formatDate, isIgdClinic, isIgdVisit, filterClinicalPolis } from '$lib/utils/helpers';
   import { STATUS_PERIKSA } from '$lib/utils/constants';
   import QueueBadge from '$lib/components/QueueBadge.svelte';
 
@@ -96,7 +96,7 @@
       if (clinicRes.error) throw clinicRes.error;
 
       visits = visitRes.data || [];
-      clinics = clinicRes.data || [];
+      clinics = filterClinicalPolis(clinicRes.data || []);
     } catch (e) {
       console.error('Gagal memuat data rawat jalan:', e);
     } finally {

@@ -4,7 +4,7 @@
   import { jsPDF } from 'jspdf';
   import { supabase } from '$lib/supabase';
   import { getCurrentUser } from '$lib/auth';
-  import { splitQueueNumber, formatDateTime } from '$lib/utils/helpers';
+  import { splitQueueNumber, formatDateTime, filterClinicalPolis } from '$lib/utils/helpers';
 
   let initializing = $state(true);
   let step = $state('welcome'); // 'select_puskesmas' | 'welcome' | 'search' | 'select_poli' | 'printed'
@@ -66,7 +66,7 @@
       }
 
       activePuskesmas = data.puskesmas;
-      clinics = data.clinics || [];
+      clinics = filterClinicalPolis(data.clinics || [], { includeIgd: false });
       step = 'welcome';
 
       if (updateUrl && typeof window !== 'undefined') {

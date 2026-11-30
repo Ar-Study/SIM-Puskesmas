@@ -93,3 +93,25 @@ export function isIgdVisit(visit) {
   if (!visit) return false;
   return visit.visit_type === 'igd' || isIgdClinic(visit.clinics || { clinic_id: visit.clinic_id });
 }
+
+const NON_POLI_PATTERN = /(laboratorium|\blab\b|farmasi|apotek|radiologi|kasir|rawat\s*inap)/i;
+
+/**
+ * Mengidentifikasi unit penunjang (Lab, Farmasi/Apotek, Radiologi, Kasir, Ranap)
+ * yang seharusnya tidak muncul sebagai Poli pelayanan pendaftaran.
+ */
+export function isNonPoliUnit(clinic) {
+  if (!clinic) return false;
+  return NON_POLI_PATTERN.test(String(clinic.name || ''));
+}
+
+/**
+ * Menyaring daftar `clinics` agar hanya menyisakan Poli pelayanan aktif.
+ */
+export function filterClinicalPolis(clinics, { includeIgd = true } = {}) {
+  return (clinics || []).filter((clinic) => {
+    if (isNonPoliUnit(clinic)) return false;
+    if (!includeIgd && isIgdClinic(clinic)) return false;
+    return true;
+  });
+}
