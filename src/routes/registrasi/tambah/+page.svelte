@@ -4,11 +4,13 @@
   import { base } from '$app/paths';
   import { supabase } from '$lib/supabase';
   import { generateNoRegistration, generateVisitId, generateQueueNumber, debounce, filterClinicalPolis } from '$lib/utils/helpers';
+  import QueueTicketModal from '$lib/components/QueueTicketModal.svelte';
 
   let loading = $state(false);
   let saving = $state(false);
   let error = $state('');
   let success = $state('');
+  let createdTicket = $state(null);
 
   let searchQuery = $state('');
   let searchType = $state('nik');
@@ -320,7 +322,14 @@
           status: 'waiting'
         });
 
-      goto(appPath('/registrasi'));
+      createdTicket = {
+        queue_number: queueNumber,
+        patient_name: isNewPatient ? form.full_name : patientFound.full_name,
+        no_rm: noRm,
+        clinic_name: selectedClinic?.name || '-',
+        queue_date: new Date().toISOString().split('T')[0],
+        visit_id: visitData.visit_id
+      };
     } catch (e) {
       console.error('Registrasi gagal:', e);
       error = e.message || 'Terjadi kesalahan saat menyimpan data';
@@ -714,3 +723,8 @@
     </div>
   </form>
 </div>
+
+<QueueTicketModal
+  ticket={createdTicket}
+  onClose={() => goto(appPath('/registrasi'))}
+/>

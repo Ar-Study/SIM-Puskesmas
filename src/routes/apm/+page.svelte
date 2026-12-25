@@ -403,6 +403,19 @@
     resetInactivityTimer();
   }
 
+  function handlePrintTicket() {
+    resetInactivityTimer();
+    printQueueTicket({
+      queue_number: queueNumber,
+      patient_name: patient?.full_name || '-',
+      no_rm: patient?.no_rm || '-',
+      clinic_name: selectedClinic?.name || '-',
+      queue_date: getLocalDateString(),
+      puskesmas_name: activePuskesmas?.name || '',
+      visit_id: visitId
+    });
+  }
+
   onMount(() => {
     initApm();
     return () => clearTimeout(inactivityTimer);

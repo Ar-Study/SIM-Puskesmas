@@ -37,6 +37,7 @@
       title: "Pelayanan",
       items: [
         { label: "Antrian Mandiri (APM)", href: "/apm", icon: "tablet", keywords: "kiosk antrean" },
+        { label: "Layar Antrian", href: "/antrian", icon: "tv", external: true, keywords: "tv display antrian panggilan" },
         { label: "Registrasi Pasien", href: "/registrasi", icon: "clipboard-plus", keywords: "daftar pasien kunjungan" },
         { label: "IGD / Gawat Darurat", href: "/igd", icon: "siren", keywords: "gawat darurat triase emergensi igd" },
         { label: "Rawat Jalan / Poli", href: "/rawat-jalan", icon: "stethoscope", keywords: "poli periksa cppt diagnosis" },
@@ -174,7 +175,8 @@
   const currentPath = $derived(stripBase(page.url.pathname));
   const isLoginPage = $derived(currentPath.startsWith("/login"));
   const isAPMPage = $derived(currentPath.startsWith("/apm"));
-  const isPublicPage = $derived(isLoginPage || isAPMPage);
+  const isAntrianPage = $derived(currentPath.startsWith("/antrian"));
+  const isPublicPage = $derived(isLoginPage || isAPMPage || isAntrianPage);
 
   const roleLabel = $derived(
     profile?.role
@@ -354,6 +356,8 @@
                     <li>
                       <a
                         href={appPath(item.href)}
+                        target={item.external ? "_blank" : undefined}
+                        rel={item.external ? "noopener noreferrer" : undefined}
                         onclick={closeSidebar}
                         title={sidebarCollapsed ? item.label : undefined}
                         aria-label={sidebarCollapsed ? item.label : undefined}
@@ -373,6 +377,8 @@
                             <svg class="w-[17px] h-[17px]" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.75"><path stroke-linecap="round" stroke-linejoin="round" d="m2.25 12 8.954-8.955c.44-.439 1.152-.439 1.591 0L21.75 12M4.5 9.75v10.125c0 .621.504 1.125 1.125 1.125H9.75v-4.875c0-.621.504-1.125 1.125-1.125h2.25c.621 0 1.125.504 1.125 1.125V21h4.125c.621 0 1.125-.504 1.125-1.125V9.75M8.25 21h8.25" /></svg>
                           {:else if item.icon === "tablet"}
                             <svg class="w-[17px] h-[17px]" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.75"><path stroke-linecap="round" stroke-linejoin="round" d="M10.5 19.5h3m-6.75 2.25h10.5a2.25 2.25 0 0 0 2.25-2.25v-15a2.25 2.25 0 0 0-2.25-2.25H6.75A2.25 2.25 0 0 0 4.5 4.5v15a2.25 2.25 0 0 0 2.25 2.25Z" /></svg>
+                          {:else if item.icon === "tv"}
+                            <svg class="w-[17px] h-[17px]" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.75"><path stroke-linecap="round" stroke-linejoin="round" d="M6 20.25h12m-7.5-3v3m3-3v3m-10.125-3h17.25c.621 0 1.125-.504 1.125-1.125V4.875c0-.621-.504-1.125-1.125-1.125H3.375c-.621 0-1.125.504-1.125 1.125v11.25c0 .621.504 1.125 1.125 1.125Z" /></svg>
                           {:else if item.icon === "clipboard-plus"}
                             <svg class="w-[17px] h-[17px]" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.75"><path stroke-linecap="round" stroke-linejoin="round" d="M9 12h3.75M9 15h3.75M9 18h3.75m3 .75H18a2.25 2.25 0 0 0 2.25-2.25V6.108c0-1.135-.845-2.098-1.976-2.192a48.424 48.424 0 0 0-1.123-.08m-5.801 0c-.065.21-.1.433-.1.664 0 .414.336.75.75.75h4.5a.75.75 0 0 0 .75-.75 2.25 2.25 0 0 0-.1-.664m-5.8 0A2.251 2.251 0 0 1 13.5 2.25H15c1.012 0 1.867.668 2.15 1.586m-5.8 0c-.376.023-.75.05-1.124.08C9.095 4.01 8.25 4.973 8.25 6.108V8.25m0 0H4.875c-.621 0-1.125.504-1.125 1.125v11.25c0 .621.504 1.125 1.125 1.125h9.75c.621 0 1.125-.504 1.125-1.125V9.375c0-.621-.504-1.125-1.125-1.125H8.25Z" /></svg>
                           {:else if item.icon === "stethoscope"}

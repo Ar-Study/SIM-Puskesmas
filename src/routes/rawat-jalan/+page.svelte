@@ -1,10 +1,20 @@
 <script>
+  import { onMount } from 'svelte';
   import { goto } from '$app/navigation';
   import { base } from '$app/paths';
   import { supabase } from '$lib/supabase';
   import { formatDate, isIgdClinic, isIgdVisit, filterClinicalPolis } from '$lib/utils/helpers';
   import { STATUS_PERIKSA } from '$lib/utils/constants';
   import QueueBadge from '$lib/components/QueueBadge.svelte';
+  import {
+    formatQueueSpeechText,
+    speakQueueCall,
+    canTransitionQueueStatus,
+    callQueueNumber,
+    updateQueueStatus,
+    getSoundPreference,
+    setSoundPreference
+  } from '$lib/utils/queueService';
 
   function getLocalDateString(date = new Date()) {
     const y = date.getFullYear();
@@ -15,12 +25,28 @@
 
   let visits = $state([]);
   let clinics = $state([]);
+  let queueByVisitId = $state({});
   let loading = $state(true);
   let search = $state('');
   let filterStatus = $state('all');
   let selectedClinic = $state('all');
   let filterDate = $state(getLocalDateString());
   let copiedId = $state(null);
+  let soundEnabled = $state(true);
+  let busyQueueId = $state(null);
+  let queueError = $state('');
+
+  const QUEUE_STATUS_META = {
+    waiting: { label: 'Menunggu', cls: 'bg-amber-100 text-amber-800 border-amber-200' },
+    called: { label: 'Dipanggil', cls: 'bg-blue-100 text-blue-800 border-blue-200' },
+    in_progress: { label: 'Diperiksa', cls: 'bg-indigo-100 text-indigo-800 border-indigo-200' },
+    completed: { label: 'Selesai', cls: 'bg-emerald-100 text-emerald-800 border-emerald-200' },
+    cancelled: { label: 'Dilewati', cls: 'bg-gray-100 text-gray-600 border-gray-200' }
+  };
+
+  function toggleSound() {
+    soundEnabled = setSoundPreference(!soundEnabled);
+  }
 
   function appPath(path) {
     return `${base}${path}`;
@@ -97,10 +123,69 @@
 
       visits = visitRes.data || [];
       clinics = filterClinicalPolis(clinicRes.data || []);
+
+      const visitIds = visits.map((v) => v.visit_id).filter(Boolean);
+      const nextQueueMap = {};
+      if (visitIds.length > 0) {
+        const { data: queueData, error: queueErr } = await supabase
+          .from('queue_numbers')
+          .select('id, visit_id, queue_number, status, called_at, completed_at')
+          .in('visit_id', visitIds);
+        if (!queueErr && queueData) {
+          for (const q of queueData) {
+            if (q.visit_id) nextQueueMap[q.visit_id] = q;
+          }
+        }
+      }
+      queueByVisitId = nextQueueMap;
     } catch (e) {
       console.error('Gagal memuat data rawat jalan:', e);
     } finally {
       loading = false;
+    }
+  }
+
+  async function handleCallQueue(e, visit, queueItem) {
+    e.stopPropagation();
+    if (!queueItem || busyQueueId === queueItem.id) return;
+    busyQueueId = queueItem.id;
+    queueError = '';
+    try {
+      const { queue: updatedQueue, call_times } = await callQueueNumber(supabase, queueItem);
+      queueByVisitId = { ...queueByVisitId, [visit.visit_id]: updatedQueue };
+      if (call_times !== null) {
+        visits = visits.map((v) =>
+          v.visit_id === visit.visit_id ? { ...v, call_times } : v
+        );
+      }
+      const speechText = formatQueueSpeechText(
+        updatedQueue.queue_number || visit.queue_number,
+        visit.patients?.full_name,
+        visit.clinics?.name
+      );
+      speakQueueCall(speechText, { enabled: soundEnabled });
+    } catch (err) {
+      console.error('Gagal memanggil antrian:', err);
+      queueError = err?.message || 'Gagal memanggil nomor antrian.';
+    } finally {
+      busyQueueId = null;
+    }
+  }
+
+  async function handleQueueStatus(e, visit, queueItem, nextStatus) {
+    e.stopPropagation();
+    if (!queueItem || busyQueueId === queueItem.id) return;
+    if (!canTransitionQueueStatus(queueItem.status || 'waiting', nextStatus)) return;
+    busyQueueId = queueItem.id;
+    queueError = '';
+    try {
+      const updatedQueue = await updateQueueStatus(supabase, queueItem, nextStatus);
+      queueByVisitId = { ...queueByVisitId, [visit.visit_id]: updatedQueue };
+    } catch (err) {
+      console.error('Gagal mengubah status antrian:', err);
+      queueError = err?.message || 'Gagal mengubah status antrian.';
+    } finally {
+      busyQueueId = null;
     }
   }
 
@@ -116,6 +201,36 @@
   $effect(() => {
     const currentDate = filterDate;
     loadData(currentDate);
+  });
+
+  onMount(() => {
+    soundEnabled = getSoundPreference();
+
+    const channel = supabase
+      .channel('rawat-jalan-queue-changes')
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'queue_numbers' },
+        (payload) => {
+          const record = payload.new || payload.old;
+          if (payload.eventType === 'DELETE' && record?.visit_id) {
+            const next = { ...queueByVisitId };
+            delete next[record.visit_id];
+            queueByVisitId = next;
+          } else if (record?.visit_id) {
+            if (visits.some((v) => v.visit_id === record.visit_id)) {
+              queueByVisitId = { ...queueByVisitId, [record.visit_id]: record };
+            } else {
+              loadData(filterDate);
+            }
+          }
+        }
+      )
+      .subscribe();
+
+    return () => {
+      supabase.removeChannel(channel);
+    };
   });
 </script>
 
@@ -136,6 +251,39 @@
       <p class="text-sm text-gray-500 mt-1">Daftar pelayanan poli rawat jalan & instalasi gawat darurat (IGD) hari ini</p>
     </div>
     <div class="flex flex-wrap items-center gap-2">
+      <button
+        type="button"
+        onclick={toggleSound}
+        class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-sm font-medium border transition-colors
+          {soundEnabled
+            ? 'bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100'
+            : 'bg-gray-100 text-gray-600 border-gray-200 hover:bg-gray-200'}"
+        title="Aktifkan/Matikan suara panggilan antrian"
+      >
+        {#if soundEnabled}
+          <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M19.114 5.636a9 9 0 0 1 0 12.728M16.463 8.288a5.25 5.25 0 0 1 0 7.424M6.75 8.25l4.72-4.72a.75.75 0 0 1 1.28.53v15.88a.75.75 0 0 1-1.28.53l-4.72-4.72H4.51c-.88 0-1.704-.507-1.938-1.354A9.009 9.009 0 0 1 2.25 12c0-.83.112-1.633.322-2.396C2.806 8.756 3.63 8.25 4.51 8.25H6.75Z" />
+          </svg>
+          Suara ON
+        {:else}
+          <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M17.25 9.75 19.5 12m0 0 2.25 2.25M19.5 12l2.25-2.25M19.5 12l-2.25 2.25m-10.5-6 4.72-4.72a.75.75 0 0 1 1.28.53v15.88a.75.75 0 0 1-1.28.53l-4.72-4.72H4.51c-.88 0-1.704-.507-1.938-1.354A9.009 9.009 0 0 1 2.25 12c0-.83.112-1.633.322-2.396C2.806 8.756 3.63 8.25 4.51 8.25H6.75Z" />
+          </svg>
+          Suara OFF
+        {/if}
+      </button>
+      <a
+        href={appPath('/antrian')}
+        target="_blank"
+        rel="noopener noreferrer"
+        class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-sm font-medium bg-blue-50 text-blue-700 border border-blue-200 hover:bg-blue-100 transition-colors"
+        title="Buka Layar TV Antrian di tab baru"
+      >
+        <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M6 20.25h12m-7.5-3v3m3-3v3m-10.125-3h17.25c.621 0 1.125-.504 1.125-1.125V4.875c0-.621-.504-1.125-1.125-1.125H3.375c-.621 0-1.125.504-1.125 1.125v11.25c0 .621.504 1.125 1.125 1.125Z" />
+        </svg>
+        Layar TV Antrian
+      </a>
       <div class="flex items-center gap-2 px-3 py-1.5 bg-red-50 border border-red-200 rounded-lg" title="Kunjungan IGD">
         <div class="w-2 h-2 bg-red-500 rounded-full animate-ping"></div>
         <span class="text-sm font-medium text-red-700">{stats.igd} IGD</span>
@@ -190,6 +338,13 @@
       </button>
     {/each}
   </div>
+
+  {#if queueError}
+    <div class="flex items-center justify-between gap-2 px-4 py-2.5 rounded-lg bg-red-50 border border-red-200 text-sm text-red-700">
+      <span>{queueError}</span>
+      <button type="button" class="text-red-500 hover:text-red-700 font-semibold" onclick={() => queueError = ''}>✕</button>
+    </div>
+  {/if}
 
   <div class="card">
     <div class="flex flex-col lg:flex-row gap-3 mb-6">
@@ -258,6 +413,7 @@
               <th class="table-header px-4 py-3 text-left">Poli / Unit</th>
               <th class="table-header px-4 py-3 text-left">Dokter</th>
               <th class="table-header px-4 py-3 text-left">Jam Datang</th>
+              <th class="table-header px-4 py-3 text-left">Antrian</th>
               <th class="table-header px-4 py-3 text-left">Status</th>
               <th class="table-header px-4 py-3 text-center">Aksi / Alur</th>
             </tr>
@@ -269,6 +425,9 @@
               {@const dischargedAdmission = visit.inpatient_admissions?.find(a => a.status === 'discharged')}
               {@const latestAdmission = activeAdmission || dischargedAdmission || visit.inpatient_admissions?.[0]}
               {@const isRanapLocked = Boolean(latestAdmission) || visit.status_keluar === '1'}
+              {@const queueItem = queueByVisitId[visit.visit_id]}
+              {@const qStatus = queueItem?.status || 'waiting'}
+              {@const qMeta = QUEUE_STATUS_META[qStatus] || QUEUE_STATUS_META.waiting}
               <tr
                 class="hover:bg-gray-50 cursor-pointer transition-colors"
                 onclick={() => goToDetail(visit.visit_id)}
@@ -319,6 +478,90 @@
                 </td>
                 <td class="table-cell text-sm text-gray-700">{visit.employees?.full_name || '-'}</td>
                 <td class="table-cell text-gray-500 text-xs">{formatDate(visit.visit_date)}</td>
+                <td class="table-cell" onclick={(e) => e.stopPropagation()}>
+                  {#if queueItem}
+                    <div class="flex flex-col gap-1.5 items-start">
+                      <div class="flex items-center gap-1.5">
+                        <span class="font-mono text-xs font-bold text-gray-800">
+                          {queueItem.queue_number || visit.queue_number || '-'}
+                        </span>
+                        <span class="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium border {qMeta.cls}">
+                          {qMeta.label}
+                        </span>
+                        {#if qStatus === 'called' && (visit.call_times || 0) > 0}
+                          <span class="inline-flex items-center px-1.5 py-0.5 rounded-full text-[10px] font-semibold bg-blue-600 text-white">
+                            {visit.call_times}x
+                          </span>
+                        {/if}
+                      </div>
+                      <div class="flex flex-wrap items-center gap-1">
+                        {#if qStatus === 'waiting'}
+                          <button
+                            type="button"
+                            disabled={busyQueueId === queueItem.id}
+                            onclick={(e) => handleCallQueue(e, visit, queueItem)}
+                            class="px-2 py-0.5 rounded text-[11px] font-medium bg-blue-600 hover:bg-blue-700 text-white disabled:opacity-50 transition-colors"
+                          >
+                            Panggil
+                          </button>
+                          <button
+                            type="button"
+                            disabled={busyQueueId === queueItem.id}
+                            onclick={(e) => handleQueueStatus(e, visit, queueItem, 'cancelled')}
+                            class="px-2 py-0.5 rounded text-[11px] font-medium bg-gray-100 hover:bg-gray-200 text-gray-700 border border-gray-200 disabled:opacity-50 transition-colors"
+                          >
+                            Lewati
+                          </button>
+                        {:else if qStatus === 'called'}
+                          <button
+                            type="button"
+                            disabled={busyQueueId === queueItem.id}
+                            onclick={(e) => handleCallQueue(e, visit, queueItem)}
+                            class="px-2 py-0.5 rounded text-[11px] font-medium bg-blue-600 hover:bg-blue-700 text-white disabled:opacity-50 transition-colors"
+                          >
+                            Panggil Ulang
+                          </button>
+                          <button
+                            type="button"
+                            disabled={busyQueueId === queueItem.id}
+                            onclick={(e) => handleQueueStatus(e, visit, queueItem, 'in_progress')}
+                            class="px-2 py-0.5 rounded text-[11px] font-medium bg-indigo-600 hover:bg-indigo-700 text-white disabled:opacity-50 transition-colors"
+                          >
+                            Mulai Periksa
+                          </button>
+                          <button
+                            type="button"
+                            disabled={busyQueueId === queueItem.id}
+                            onclick={(e) => handleQueueStatus(e, visit, queueItem, 'cancelled')}
+                            class="px-2 py-0.5 rounded text-[11px] font-medium bg-gray-100 hover:bg-gray-200 text-gray-700 border border-gray-200 disabled:opacity-50 transition-colors"
+                          >
+                            Lewati
+                          </button>
+                        {:else if qStatus === 'in_progress'}
+                          <button
+                            type="button"
+                            disabled={busyQueueId === queueItem.id}
+                            onclick={(e) => handleQueueStatus(e, visit, queueItem, 'completed')}
+                            class="px-2 py-0.5 rounded text-[11px] font-medium bg-emerald-600 hover:bg-emerald-700 text-white disabled:opacity-50 transition-colors"
+                          >
+                            Selesai
+                          </button>
+                        {:else if qStatus === 'cancelled'}
+                          <button
+                            type="button"
+                            disabled={busyQueueId === queueItem.id}
+                            onclick={(e) => handleQueueStatus(e, visit, queueItem, 'waiting')}
+                            class="px-2 py-0.5 rounded text-[11px] font-medium bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 disabled:opacity-50 transition-colors"
+                          >
+                            Kembalikan
+                          </button>
+                        {/if}
+                      </div>
+                    </div>
+                  {:else}
+                    <span class="text-xs text-gray-400">-</span>
+                  {/if}
+                </td>
                 <td class="table-cell">
                   <div class="flex flex-col gap-1 items-start">
                     {#if visit.status_periksa === '1'}
