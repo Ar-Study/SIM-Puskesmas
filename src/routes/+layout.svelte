@@ -5,6 +5,7 @@
   import { supabase } from "$lib/supabase";
   import { getCurrentUser, signOut, canAccessPath } from "$lib/auth";
   import { ROLES } from "$lib/utils/constants";
+  import { isBridgingEnabled, isUkmEnabled } from "$lib/config/features";
   import { onMount } from "svelte";
   import "../app.css";
 
@@ -47,6 +48,7 @@
         { label: "Radiologi", href: "/radiologi", icon: "scan", keywords: "rontgen xray usg ekg radiologi pencitraan" },
         { label: "Farmasi", href: "/farmasi", icon: "pill", keywords: "obat resep apotek stok" },
         { label: "Kasir / Billing", href: "/kasir", icon: "receipt", keywords: "tagihan bayar invoice" },
+        { label: "UKM (Kesehatan Masyarakat)", href: "/ukm", icon: "users", keywords: "ukm kia anc kb imunisasi posyandu gizi stunting p2p surveilans" },
       ],
     },
     {
@@ -59,7 +61,10 @@
     {
       id: "admin",
       title: "Administrasi",
-      items: [{ label: "Master Data", href: "/admin", icon: "database", keywords: "poli dokter obat tarif diagnosis user puskesmas" }],
+      items: [
+        { label: "Master Data", href: "/admin", icon: "database", keywords: "poli dokter obat tarif diagnosis user puskesmas" },
+        { label: "Audit Trail", href: "/admin/audit-logs", icon: "shield-check", keywords: "audit log aktivitas riwayat perubahan" },
+      ],
     },
   ];
 
@@ -195,8 +200,11 @@
     navSections
       .map((section) => ({
         ...section,
-        items: section.items.filter((item) =>
-          canAccessPath(profile?.role, item.href),
+        items: section.items.filter(
+          (item) =>
+            (isBridgingEnabled() || !item.href.startsWith("/bridging")) &&
+            (isUkmEnabled() || !item.href.startsWith("/ukm")) &&
+            canAccessPath(profile?.role, item.href),
         ),
       }))
       .filter((section) => section.items.length > 0),
@@ -231,6 +239,14 @@
   $effect(() => {
     if (!loading && !user && !isPublicPage) {
       goto(appPath("/login"));
+      return;
+    }
+    if (!isBridgingEnabled() && currentPath.startsWith("/bridging")) {
+      goto(appPath("/"));
+      return;
+    }
+    if (!isUkmEnabled() && currentPath.startsWith("/ukm")) {
+      goto(appPath("/"));
     }
   });
 </script>
@@ -401,6 +417,10 @@
                             <svg class="w-[17px] h-[17px]" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.75"><path stroke-linecap="round" stroke-linejoin="round" d="M3 13.125C3 12.504 3.504 12 4.125 12h2.25c.621 0 1.125.504 1.125 1.125v6.75C7.5 20.496 6.996 21 6.375 21h-2.25A1.125 1.125 0 0 1 3 19.875v-6.75ZM9.75 8.625c0-.621.504-1.125 1.125-1.125h2.25c.621 0 1.125.504 1.125 1.125v11.25c0 .621-.504 1.125-1.125 1.125h-2.25a1.125 1.125 0 0 1-1.125-1.125V8.625ZM16.5 4.125c0-.621.504-1.125 1.125-1.125h2.25C20.496 3 21 3.504 21 4.125v15.75c0 .621-.504 1.125-1.125 1.125h-2.25a1.125 1.125 0 0 1-1.125-1.125V4.125Z" /></svg>
                           {:else if item.icon === "database"}
                             <svg class="w-[17px] h-[17px]" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.75"><path stroke-linecap="round" stroke-linejoin="round" d="M20.25 6.375c0 2.278-3.694 4.125-8.25 4.125S3.75 8.653 3.75 6.375m16.5 0c0-2.278-3.694-4.125-8.25-4.125S3.75 4.097 3.75 6.375m16.5 0v11.25c0 2.278-3.694 4.125-8.25 4.125s-8.25-1.847-8.25-4.125V6.375" /></svg>
+                          {:else if item.icon === "shield-check"}
+                            <svg class="w-[17px] h-[17px]" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.75"><path stroke-linecap="round" stroke-linejoin="round" d="M9 12.75 11.25 15 15 9.75m-3-7.036A11.959 11.959 0 0 1 3.598 6 11.99 11.99 0 0 0 3 9.749c0 5.592 3.824 10.29 9 11.623 5.176-1.332 9-6.03 9-11.622 0-1.31-.21-2.571-.598-3.751h-.152c-3.196 0-6.1-1.248-8.25-3.285Z" /></svg>
+                          {:else if item.icon === "users"}
+                            <svg class="w-[17px] h-[17px]" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.75"><path stroke-linecap="round" stroke-linejoin="round" d="M18 18.72a9.094 9.094 0 0 0 3.741-.479 3 3 0 0 0-4.682-2.72m.94 3.198.001.031c0 .225-.012.447-.037.666A11.944 11.944 0 0 1 12 21c-2.17 0-4.207-.576-5.963-1.584A6.062 6.062 0 0 1 6 18.719m12 0a5.971 5.971 0 0 0-.941-3.197m0 0A5.995 5.995 0 0 0 12 12.75a5.995 5.995 0 0 0-5.058 2.772m0 0a3 3 0 0 0-4.681 2.72 8.986 8.986 0 0 0 3.74.477m.94-3.197a5.971 5.971 0 0 0-.94 3.197M15 6.75a3 3 0 1 1-6 0 3 3 0 0 1 6 0Zm6 3a2.25 2.25 0 1 1-4.5 0 2.25 2.25 0 0 1 4.5 0Zm-13.5 0a2.25 2.25 0 1 1-4.5 0 2.25 2.25 0 0 1 4.5 0Z" /></svg>
                           {/if}
                         </span>
                         {#if !sidebarCollapsed}

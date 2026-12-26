@@ -3,7 +3,9 @@
   import { goto } from '$app/navigation';
   import { base } from '$app/paths';
   import { supabase } from '$lib/supabase';
+  import { getCurrentUser, logAudit } from '$lib/auth';
   import { generateNoRegistration, generateVisitId, generateQueueNumber, debounce, filterClinicalPolis } from '$lib/utils/helpers';
+  import { filterVisiblePayors, isBpjsEnabled } from '$lib/config/features';
   import QueueTicketModal from '$lib/components/QueueTicketModal.svelte';
 
   let loading = $state(false);
@@ -84,9 +86,14 @@
     }
   }
 
-   let clinics = $state([]);
+  let clinics = $state([]);
   let doctors = $state([]);
   let payors = $state([]);
+
+  // General Consent (Permenkes 24/2022)
+  let generalConsentAccepted = $state(false);
+  let generalConsentSigner = $state('');
+  let generalConsentRelation = $state('Pasien Sendiri');
 
   let form = $state({
     full_name: '',
@@ -190,7 +197,7 @@
 
       clinics = filterClinicalPolis(clinicRes.data || []);
       doctors = doctorRes.data || [];
-      payors = payorRes.data || [];
+      payors = filterVisiblePayors(payorRes.data || []);
     } catch (e) {
       console.error('Gagal memuat data master:', e);
     } finally {
@@ -207,6 +214,9 @@
     try {
       if (!form.clinic_id) {
         throw new Error('Poli harus dipilih');
+      }
+      if (!generalConsentAccepted) {
+        throw new Error('Persetujuan Umum (General Consent) wajib disetujui sebelum mendaftar');
       }
 
       let patientId;
@@ -311,6 +321,25 @@
 
       if (visitErr) throw visitErr;
 
+      const currentUser = await getCurrentUser().catch(() => null);
+      const signerName = (generalConsentSigner || (isNewPatient ? form.full_name : patientFound?.full_name) || '').trim();
+      const consentPayload = {
+        patient_id: patientId,
+        visit_id: visitData.visit_id,
+        consent_type: 'general',
+        signer_name: signerName || 'Pasien',
+        signer_relation: generalConsentRelation || 'Pasien Sendiri',
+        signed_at: new Date().toISOString(),
+        created_by: currentUser?.profile?.profilePersisted ? currentUser.profile.id : null
+      };
+      if (visitData.puskesmas_id || currentUser?.profile?.puskesmas_id) {
+        consentPayload.puskesmas_id = visitData.puskesmas_id || currentUser.profile.puskesmas_id;
+      }
+      const { error: consentErr } = await supabase
+        .from('patient_consents')
+        .insert(consentPayload);
+      if (consentErr) throw consentErr;
+
       await supabase
         .from('queue_numbers')
         .insert({
@@ -321,6 +350,16 @@
           visit_id: visitData.visit_id,
           status: 'waiting'
         });
+
+      await logAudit('CREATE', 'patient_visitations', visitData.visit_id, null, {
+        visit_id: visitData.visit_id,
+        patient_id: patientId,
+        no_rm: noRm,
+        clinic_id: form.clinic_id,
+        doctor_id: form.doctor_id || null,
+        queue_number: queueNumber,
+        visit_type: visitData.visit_type
+      });
 
       createdTicket = {
         queue_number: queueNumber,
@@ -664,7 +703,7 @@
         </div>
 
         <div>
-          <label for="insurance_number" class="label">No. Asuransi/BPJS</label>
+          <label for="insurance_number" class="label">{isBpjsEnabled() ? 'No. Asuransi/BPJS' : 'No. Asuransi'}</label>
           <input
             id="insurance_number"
             type="text"
@@ -685,6 +724,52 @@
           ></textarea>
         </div>
       </div>
+    </div>
+
+    <div class="card space-y-4 mt-6 border-emerald-200 bg-emerald-50/40">
+      <h2 class="text-lg font-semibold text-gray-900 flex items-center gap-2">
+        <svg class="w-5 h-5 text-emerald-600" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M9 12.75 11.25 15 15 9.75m-3-7.036A11.959 11.959 0 0 1 3.598 6 11.99 11.99 0 0 0 3 9.749c0 5.592 3.824 10.29 9 11.623 5.176-1.332 9-6.03 9-11.622 0-1.31-.21-2.571-.598-3.751h-.152c-3.196 0-6.1-1.248-8.25-3.285Z" />
+        </svg>
+        Persetujuan Umum (General Consent) <span class="text-red-500">*</span>
+      </h2>
+      <p class="text-xs text-gray-600 leading-relaxed">
+        Sesuai Permenkes No. 24 Tahun 2022 tentang Rekam Medis, pasien/wali menyatakan telah memahami hak dan kewajiban pasien, ketentuan pelayanan kesehatan, serta pengelolaan rekam medis elektronik di Puskesmas.
+      </p>
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <div>
+          <label for="gc_signer" class="label">Nama Penandatangan</label>
+          <input
+            id="gc_signer"
+            type="text"
+            bind:value={generalConsentSigner}
+            class="input-field bg-white"
+            placeholder={form.full_name || 'Kosongkan jika sama dengan nama pasien'}
+          />
+        </div>
+        <div>
+          <label for="gc_relation" class="label">Hubungan dengan Pasien</label>
+          <select id="gc_relation" bind:value={generalConsentRelation} class="select-field bg-white">
+            <option value="Pasien Sendiri">Pasien Sendiri</option>
+            <option value="Suami / Istri">Suami / Istri</option>
+            <option value="Orang Tua">Orang Tua</option>
+            <option value="Anak">Anak</option>
+            <option value="Keluarga Lainnya">Keluarga Lainnya</option>
+            <option value="Wali Sah">Wali Sah</option>
+          </select>
+        </div>
+      </div>
+      <label class="flex items-start gap-3 cursor-pointer pt-1">
+        <input
+          type="checkbox"
+          bind:checked={generalConsentAccepted}
+          required
+          class="mt-1 h-4 w-4 rounded border-gray-300 text-emerald-600 focus:ring-emerald-500"
+        />
+        <span class="text-sm text-gray-800">
+          Saya menyatakan pasien/wali telah menyetujui <strong>Persetujuan Umum (General Consent)</strong> pelayanan Puskesmas.
+        </span>
+      </label>
     </div>
 
     {#if error}

@@ -4,6 +4,7 @@
   import { supabase } from '$lib/supabase';
   import { formatDate, formatCurrency } from '$lib/utils/helpers';
   import { DRUG_FUNDING_SOURCES } from '$lib/utils/constants';
+  import { calculateLplpoRows, buildLplpoCsv } from '$lib/utils/lplpoCalculator';
   import QueueBadge from '$lib/components/QueueBadge.svelte';
 
   function getLocalDateString(date = new Date()) {
@@ -12,6 +13,20 @@
     const d = String(date.getDate()).padStart(2, '0');
     return `${y}-${m}-${d}`;
   }
+
+  function getDefaultMonthRange() {
+    const now = new Date();
+    const y = now.getFullYear();
+    const m = String(now.getMonth() + 1).padStart(2, '0');
+    const lastDay = new Date(y, now.getMonth() + 1, 0).getDate();
+    return {
+      month: `${y}-${m}`,
+      start: `${y}-${m}-01`,
+      end: `${y}-${m}-${String(lastDay).padStart(2, '0')}`
+    };
+  }
+
+  const defaultRange = getDefaultMonthRange();
 
   let prescriptions = $state([]);
   let drugs = $state([]);
@@ -26,6 +41,14 @@
   let filterDate = $state('');
   let feedbackMsg = $state('');
   let modalError = $state('');
+
+  // LPLPO state
+  let lplpoMonth = $state(defaultRange.month);
+  let lplpoStart = $state(defaultRange.start);
+  let lplpoEnd = $state(defaultRange.end);
+  let lplpoLogs = $state([]);
+  let lplpoLoading = $state(false);
+  let lplpoSearch = $state('');
 
   let showStockModal = $state(false);
   let stockForm = $state({
@@ -77,6 +100,152 @@
       return matchSearch;
     })
   );
+
+  let nearExpiryBatches = $derived.by(() => {
+    const now = Date.now();
+    const limitMs = now + 90 * 24 * 60 * 60 * 1000;
+    return (drugBatches || []).filter((b) => {
+      if (!b?.expiry_date) return false;
+      if (Number(b.qty_remaining ?? 0) <= 0) return false;
+      const expMs = Date.parse(b.expiry_date);
+      if (Number.isNaN(expMs)) return false;
+      return expMs <= limitMs;
+    });
+  });
+
+  let lplpoRows = $derived(calculateLplpoRows(drugs, lplpoLogs, lplpoStart, lplpoEnd));
+
+  let filteredLplpoRows = $derived(
+    lplpoRows.filter((row) => {
+      if (!lplpoSearch) return true;
+      return row.name?.toLowerCase().includes(lplpoSearch.toLowerCase());
+    })
+  );
+
+  function handleLplpoMonthChange(monthValue) {
+    lplpoMonth = monthValue;
+    if (!monthValue || !monthValue.includes('-')) return;
+    const [yStr, mStr] = monthValue.split('-');
+    const y = Number(yStr);
+    const m = Number(mStr);
+    if (!y || !m) return;
+    const lastDay = new Date(y, m, 0).getDate();
+    lplpoStart = `${yStr}-${mStr}-01`;
+    lplpoEnd = `${yStr}-${mStr}-${String(lastDay).padStart(2, '0')}`;
+  }
+
+  async function loadLplpoLogs(startDate = lplpoStart) {
+    lplpoLoading = true;
+    try {
+      let query = supabase
+        .from('drug_stock_logs')
+        .select('drug_id, change_type, quantity, created_at')
+        .order('created_at', { ascending: false })
+        .limit(5000);
+
+      if (startDate) {
+        query = query.gte('created_at', `${startDate}T00:00:00.000Z`);
+      }
+
+      const { data, error } = await query;
+      if (error) throw error;
+      lplpoLogs = data || [];
+    } catch (e) {
+      console.error('Gagal memuat log LPLPO:', e);
+    } finally {
+      lplpoLoading = false;
+    }
+  }
+
+  function exportLplpoCsv() {
+    const csv = buildLplpoCsv(filteredLplpoRows);
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `LPLPO_${lplpoStart}_${lplpoEnd}.csv`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+  }
+
+  function escapePrintHtml(value) {
+    return String(value ?? '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  }
+
+  function printLplpo() {
+    if (typeof window === 'undefined') return;
+    const rowsHtml = filteredLplpoRows
+      .map(
+        (r, i) => `
+        <tr>
+          <td style="text-align:center">${i + 1}</td>
+          <td>${escapePrintHtml(r.name)}</td>
+          <td>${escapePrintHtml(r.unit)}</td>
+          <td style="text-align:right">${r.stok_awal}</td>
+          <td style="text-align:right">${r.penerimaan}</td>
+          <td style="text-align:right">${r.persediaan}</td>
+          <td style="text-align:right">${r.pemakaian}</td>
+          <td style="text-align:right">${r.sisa_stok}</td>
+          <td style="text-align:right">${r.stok_optimum}</td>
+          <td style="text-align:right;font-weight:bold">${r.permintaan}</td>
+        </tr>`
+      )
+      .join('');
+
+    const html = `<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <title>LPLPO ${escapePrintHtml(lplpoStart)} s/d ${escapePrintHtml(lplpoEnd)}</title>
+  <style>
+    body { font-family: Arial, sans-serif; font-size: 11px; color: #111; padding: 16px; }
+    h2 { margin: 0 0 4px; font-size: 15px; }
+    p { margin: 0 0 12px; color: #444; }
+    table { width: 100%; border-collapse: collapse; }
+    th, td { border: 1px solid #333; padding: 4px 6px; }
+    th { background: #f3f4f6; }
+  </style>
+</head>
+<body>
+  <h2>LAPORAN PEMAKAIAN DAN LEMBAR PERMINTAAN OBAT (LPLPO)</h2>
+  <p>Periode: ${escapePrintHtml(lplpoStart)} s/d ${escapePrintHtml(lplpoEnd)}</p>
+  <table>
+    <thead>
+      <tr>
+        <th>No</th>
+        <th>Nama Obat</th>
+        <th>Satuan</th>
+        <th>Stok Awal</th>
+        <th>Penerimaan</th>
+        <th>Persediaan</th>
+        <th>Pemakaian</th>
+        <th>Sisa Stok</th>
+        <th>Stok Optimum</th>
+        <th>Permintaan</th>
+      </tr>
+    </thead>
+    <tbody>${rowsHtml}</tbody>
+  </table>
+</body>
+</html>`;
+
+    const win = window.open('', '_blank', 'width=960,height=700');
+    if (!win) {
+      alert('Popup diblokir oleh browser. Izinkan popup untuk mencetak LPLPO.');
+      return;
+    }
+    win.document.open();
+    win.document.write(html);
+    win.document.close();
+    win.focus();
+    setTimeout(() => win.print(), 250);
+  }
 
   async function fetchAllActive(table, orderCol = 'name') {
     const out = [];
@@ -247,6 +416,12 @@
     const currentDate = filterDate;
     loadData(currentDate);
   });
+
+  $effect(() => {
+    if (activeTab === 'lplpo') {
+      loadLplpoLogs(lplpoStart);
+    }
+  });
 </script>
 
 <svelte:head>
@@ -266,6 +441,26 @@
     </div>
   {/if}
 
+  {#if nearExpiryBatches.length > 0}
+    <div class="p-4 bg-amber-50 border border-amber-200 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-sm text-amber-800">
+      <div class="flex items-center gap-2">
+        <span class="px-2 py-0.5 rounded-full bg-amber-200 text-amber-900 font-semibold text-xs">
+          Peringatan EXP &lt; 90 Hari
+        </span>
+        <span>
+          Terdapat <strong>{nearExpiryBatches.length}</strong> batch obat yang akan kadaluarsa dalam 90 hari ke depan (atau sudah kadaluarsa).
+        </span>
+      </div>
+      <button
+        type="button"
+        onclick={() => (activeTab = 'batches')}
+        class="text-xs font-semibold text-amber-900 underline hover:text-amber-700 whitespace-nowrap"
+      >
+        Lihat Batch
+      </button>
+    </div>
+  {/if}
+
   <div class="card">
     <div class="flex gap-2 mb-6 border-b border-gray-200 pb-2 overflow-x-auto">
       <button
@@ -282,9 +477,20 @@
       </button>
       <button
         onclick={() => activeTab = 'batches'}
-        class="px-4 py-2 rounded-lg font-medium text-sm whitespace-nowrap transition-colors {activeTab === 'batches' ? 'bg-emerald-600 text-white' : 'text-gray-600 hover:bg-gray-100'}"
+        class="px-4 py-2 rounded-lg font-medium text-sm whitespace-nowrap transition-colors flex items-center gap-1.5 {activeTab === 'batches' ? 'bg-emerald-600 text-white' : 'text-gray-600 hover:bg-gray-100'}"
       >
-        Batch & Mutasi Stok
+        <span>Batch &amp; Mutasi Stok</span>
+        {#if nearExpiryBatches.length > 0}
+          <span class="px-1.5 py-0.5 text-[10px] font-bold rounded-full {activeTab === 'batches' ? 'bg-white text-amber-700' : 'bg-amber-100 text-amber-800'}">
+            {nearExpiryBatches.length}
+          </span>
+        {/if}
+      </button>
+      <button
+        onclick={() => activeTab = 'lplpo'}
+        class="px-4 py-2 rounded-lg font-medium text-sm whitespace-nowrap transition-colors {activeTab === 'lplpo' ? 'bg-emerald-600 text-white' : 'text-gray-600 hover:bg-gray-100'}"
+      >
+        LPLPO
       </button>
     </div>
 
@@ -467,6 +673,100 @@
           {#if filteredDrugs.length > 150}
             <p class="mt-3 text-xs text-gray-500 text-right">
               Menampilkan 150 dari {filteredDrugs.length.toLocaleString('id-ID')} item obat & BMHP. Gunakan kolom pencarian untuk menyaring item tertentu.
+            </p>
+          {/if}
+        {/if}
+      </div>
+
+    {:else if activeTab === 'lplpo'}
+      <div class="space-y-4">
+        <div class="flex flex-col lg:flex-row lg:items-end justify-between gap-3">
+          <div class="flex flex-wrap items-end gap-3">
+            <div>
+              <label class="label text-xs" for="lplpo-month">Bulan</label>
+              <input
+                id="lplpo-month"
+                type="month"
+                value={lplpoMonth}
+                onchange={(e) => handleLplpoMonthChange(e.currentTarget.value)}
+                class="input-field w-40"
+              />
+            </div>
+            <div>
+              <label class="label text-xs" for="lplpo-start">Dari Tanggal</label>
+              <input id="lplpo-start" type="date" bind:value={lplpoStart} class="input-field w-40" />
+            </div>
+            <div>
+              <label class="label text-xs" for="lplpo-end">Sampai Tanggal</label>
+              <input id="lplpo-end" type="date" bind:value={lplpoEnd} class="input-field w-40" />
+            </div>
+            <div>
+              <label class="label text-xs" for="lplpo-search">Cari Obat</label>
+              <input
+                id="lplpo-search"
+                type="text"
+                bind:value={lplpoSearch}
+                placeholder="Filter nama obat..."
+                class="input-field w-48"
+              />
+            </div>
+          </div>
+          <div class="flex flex-wrap gap-2">
+            <button type="button" onclick={exportLplpoCsv} class="btn-secondary text-sm">
+              Ekspor CSV
+            </button>
+            <button type="button" onclick={printLplpo} class="btn-primary text-sm">
+              Cetak LPLPO
+            </button>
+          </div>
+        </div>
+
+        {#if lplpoLoading}
+          <div class="flex items-center justify-center h-40">
+            <div class="w-8 h-8 border-4 border-emerald-200 border-t-emerald-600 rounded-full animate-spin"></div>
+          </div>
+        {:else if filteredLplpoRows.length === 0}
+          <div class="text-center py-12 text-gray-400">
+            <p class="font-medium">Tidak ada data obat untuk periode ini</p>
+          </div>
+        {:else}
+          <div class="overflow-x-auto">
+            <table class="w-full">
+              <thead>
+                <tr>
+                  <th class="table-header px-3 py-3 text-left">Nama Obat</th>
+                  <th class="table-header px-3 py-3 text-left">Satuan</th>
+                  <th class="table-header px-3 py-3 text-right">Stok Awal</th>
+                  <th class="table-header px-3 py-3 text-right">Penerimaan</th>
+                  <th class="table-header px-3 py-3 text-right">Persediaan</th>
+                  <th class="table-header px-3 py-3 text-right">Pemakaian</th>
+                  <th class="table-header px-3 py-3 text-right">Sisa Stok</th>
+                  <th class="table-header px-3 py-3 text-right">Stok Optimum</th>
+                  <th class="table-header px-3 py-3 text-right">Permintaan</th>
+                </tr>
+              </thead>
+              <tbody class="divide-y divide-gray-100">
+                {#each filteredLplpoRows.slice(0, 150) as row}
+                  <tr class="hover:bg-gray-50">
+                    <td class="table-cell font-medium text-gray-900">{row.name}</td>
+                    <td class="table-cell text-xs text-gray-500">{row.unit}</td>
+                    <td class="table-cell text-right font-mono text-xs">{row.stok_awal}</td>
+                    <td class="table-cell text-right font-mono text-xs text-emerald-700">{row.penerimaan}</td>
+                    <td class="table-cell text-right font-mono text-xs">{row.persediaan}</td>
+                    <td class="table-cell text-right font-mono text-xs text-amber-700">{row.pemakaian}</td>
+                    <td class="table-cell text-right font-mono text-xs font-semibold">{row.sisa_stok}</td>
+                    <td class="table-cell text-right font-mono text-xs">{row.stok_optimum}</td>
+                    <td class="table-cell text-right font-mono text-xs font-bold {row.permintaan > 0 ? 'text-red-600' : 'text-gray-500'}">
+                      {row.permintaan}
+                    </td>
+                  </tr>
+                {/each}
+              </tbody>
+            </table>
+          </div>
+          {#if filteredLplpoRows.length > 150}
+            <p class="text-xs text-gray-500 text-right">
+              Menampilkan 150 dari {filteredLplpoRows.length.toLocaleString('id-ID')} item. Ekspor CSV atau Cetak LPLPO untuk melihat seluruh data.
             </p>
           {/if}
         {/if}

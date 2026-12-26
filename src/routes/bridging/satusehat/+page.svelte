@@ -1,6 +1,21 @@
 <script>
+  import { onMount } from 'svelte';
+  import { goto } from '$app/navigation';
+  import { base } from '$app/paths';
   import { supabase } from '$lib/supabase';
   import { formatDate, formatDateTime } from '$lib/utils/helpers';
+  import { isBridgingEnabled } from '$lib/config/features';
+
+  function appPath(path) {
+    return `${base}${path}`;
+  }
+
+  onMount(() => {
+    if (!isBridgingEnabled()) {
+      goto(appPath('/'));
+      return;
+    }
+  });
 
   let tokens = $state([]);
   let syncData = $state([]);
@@ -43,6 +58,7 @@
   }
 
   $effect(() => {
+    if (!isBridgingEnabled()) return;
     loadData();
   });
 </script>

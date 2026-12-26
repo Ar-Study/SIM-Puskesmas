@@ -3,9 +3,21 @@
   import { goto } from '$app/navigation';
   import { base } from '$app/paths';
   import { supabase } from '$lib/supabase';
+  import { logAudit } from '$lib/auth';
   import { formatDate, formatCurrency } from '$lib/utils/helpers';
   import { fetchVisitCharges, fetchVisitInvoice, upsertVisitInvoice } from '$lib/utils/billing';
+  import { printReceipt } from '$lib/utils/receiptPrint';
+  import { filterVisiblePaymentMethods, isBpjsEnabled } from '$lib/config/features';
   import QueueBadge from '$lib/components/QueueBadge.svelte';
+
+  const PAYMENT_METHODS = {
+    cash: 'Tunai',
+    card: 'Kartu',
+    transfer: 'Transfer',
+    bpjs: 'BPJS'
+  };
+
+  const visiblePaymentMethods = $derived(filterVisiblePaymentMethods(PAYMENT_METHODS));
 
   const visitId = $derived(page.params.visitId);
 
@@ -156,6 +168,21 @@
         .update({ status_pembayaran: '1' })
         .eq('visit_id', visitId);
 
+      await logAudit(
+        'PAYMENT',
+        'billing_invoices',
+        String(invoice.invoice_id),
+        { status: invoice.status, paid_amount: invoice.paid_amount || 0 },
+        {
+          status: 'paid',
+          visit_id: visitId,
+          total_amount: totalAmount,
+          discount: Number(discount || 0),
+          net_amount: netAmount,
+          payment_method: paymentMethod
+        }
+      );
+
       alert('Pembayaran berhasil!');
       await loadData();
     } catch (e) {
@@ -167,7 +194,39 @@
   }
 
   function printKwitansi() {
-    alert('Cetak kwitansi - fitur cetak akan segera tersedia');
+    if (!invoice || !visit) return;
+    const items = [
+      ...treatmentBills.map((bill) => ({
+        name: bill.tariffs?.name || bill.description || 'Tindakan',
+        category: bill.tariffs?.category || 'Tindakan',
+        quantity: Number(bill.quantity || 1),
+        unitPrice: Number(bill.unit_price || 0),
+        total: Number(bill.amount || 0)
+      })),
+      ...labOrders.map((lab) => ({
+        name: lab.test_name || 'Pemeriksaan Lab',
+        category: lab.category || 'Laboratorium',
+        quantity: 1,
+        unitPrice: Number(lab.lab_test_catalog?.price || 0),
+        total: Number(lab.lab_test_catalog?.price || 0)
+      })),
+      ...radiologyOrders.map((rad) => ({
+        name: rad.test_name || 'Pemeriksaan Radiologi',
+        category: rad.modality || rad.category || 'Radiologi',
+        quantity: 1,
+        unitPrice: Number(rad.radiology_test_catalog?.price || 0),
+        total: Number(rad.radiology_test_catalog?.price || 0)
+      })),
+      ...prescriptionItemsList.map((item) => ({
+        name: item.drugs?.name || item.drug_id || 'Obat',
+        category: 'Farmasi / Obat',
+        quantity: Number(item.quantity || 1),
+        unitPrice: Number(item.unit_price || item.drugs?.sell_price || 0),
+        total: Number(item.total_price || 0)
+      }))
+    ];
+
+    printReceipt(invoice, visit, items, { name: 'UPT Puskesmas' });
   }
 
   async function sendToBpjs() {
@@ -401,10 +460,9 @@
               <div>
                 <label class="label">Metode Pembayaran</label>
                 <select bind:value={paymentMethod} class="select-field">
-                  <option value="cash">Tunai</option>
-                  <option value="card">Kartu</option>
-                  <option value="transfer">Transfer</option>
-                  <option value="bpjs">BPJS</option>
+                  {#each Object.entries(visiblePaymentMethods) as [value, label]}
+                    <option {value}>{label}</option>
+                  {/each}
                 </select>
               </div>
               <div>
@@ -469,7 +527,7 @@
           </div>
         </div>
 
-        {#if invoice?.payment_method === 'bpjs' && visit.kd_poli_bpjs && invoice?.status !== 'paid'}
+        {#if isBpjsEnabled() && invoice?.payment_method === 'bpjs' && visit.kd_poli_bpjs && invoice?.status !== 'paid'}
           <div class="card">
             <div class="flex items-center justify-between mb-3">
               <h3 class="text-sm font-semibold text-gray-700">Kirim ke BPJS</h3>

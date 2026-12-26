@@ -9,6 +9,8 @@
   import { NURSING_SHIFTS, ADMISSION_TYPES, DISCHARGE_CONDITIONS } from '$lib/utils/constants';
   import VitalChart from '$lib/components/VitalChart.svelte';
   import PenunjangResults from '$lib/components/PenunjangResults.svelte';
+  import ConsentModal from '$lib/components/ConsentModal.svelte';
+  import MedicalLetterModal from '$lib/components/MedicalLetterModal.svelte';
 
   let admissionId = $derived(page.params.admissionId);
 
@@ -60,9 +62,33 @@
   let dischargeForm = $state({ discharge_condition: 'sembuh', discharge_summary: '' });
   let showDischargeModal = $state(false);
 
+  // Informed Consent
+  let consents = $state([]);
+  let showConsentModal = $state(false);
+  let showMedicalLetterModal = $state(false);
+
+  // MAR (Medication Administration Record)
+  let medicationLogs = $state([]);
+  let marForm = $state({
+    drug_name: '',
+    dosage: '',
+    route: 'Oral',
+    shift: 'Pagi',
+    status: 'scheduled',
+    notes: ''
+  });
+  const MAR_SHIFTS = ['Pagi', 'Siang', 'Sore', 'Malam'];
+  const MAR_STATUS_META = {
+    scheduled: { label: 'Terjadwal', cls: 'bg-slate-100 text-slate-700 border-slate-200' },
+    given: { label: 'Diberikan', cls: 'bg-emerald-50 text-emerald-700 border-emerald-200' },
+    held: { label: 'Ditunda', cls: 'bg-amber-50 text-amber-800 border-amber-200' },
+    refused: { label: 'Ditolak', cls: 'bg-rose-50 text-rose-700 border-rose-200' }
+  };
+
   const tabs = [
     { id: 'observasi', label: 'Observasi Tanda Vital', icon: 'activity' },
     { id: 'asuhan', label: 'Asuhan Keperawatan', icon: 'clipboard' },
+    { id: 'mar', label: 'MAR (Pemberian Obat)', icon: 'pill' },
     { id: 'penunjang', label: 'Hasil Lab & Radiologi', icon: 'lab' },
     { id: 'ringkasan', label: 'Ringkasan', icon: 'document' }
   ];
@@ -141,6 +167,88 @@
       carePlans = data || [];
     } catch (e) {
       console.error('Gagal memuat asuhan:', e);
+    }
+  }
+
+  async function loadConsents() {
+    if (!visit?.visit_id) return;
+    try {
+      const { data } = await supabase
+        .from('patient_consents')
+        .select('*')
+        .eq('visit_id', visit.visit_id)
+        .order('signed_at', { ascending: false });
+      consents = data || [];
+    } catch (e) {
+      console.error('Gagal memuat persetujuan pasien:', e);
+    }
+  }
+
+  async function loadMedicationLogs() {
+    try {
+      const { data } = await supabase
+        .from('inpatient_medication_logs')
+        .select('*')
+        .eq('admission_id', admissionId)
+        .order('created_at', { ascending: false });
+      medicationLogs = data || [];
+    } catch (e) {
+      console.error('Gagal memuat MAR:', e);
+    }
+  }
+
+  async function addMedicationLog() {
+    if (!marForm.drug_name.trim() || !patient?.patient_id) {
+      showToast('Nama obat wajib diisi', 'error');
+      return;
+    }
+    saving = true;
+    try {
+      const payload = {
+        admission_id: admissionId,
+        patient_id: patient.patient_id,
+        drug_name: marForm.drug_name.trim(),
+        dosage: marForm.dosage.trim() || null,
+        route: marForm.route.trim() || null,
+        shift: marForm.shift,
+        status: marForm.status,
+        given_at: marForm.status === 'given' ? new Date().toISOString() : null,
+        given_by: profile?.profilePersisted ? profile.id : null,
+        notes: marForm.notes.trim() || null
+      };
+      if (admission?.puskesmas_id || profile?.puskesmas_id) {
+        payload.puskesmas_id = admission?.puskesmas_id || profile.puskesmas_id;
+      }
+      const { error } = await supabase.from('inpatient_medication_logs').insert(payload);
+      if (error) throw error;
+      marForm = { drug_name: '', dosage: '', route: 'Oral', shift: 'Pagi', status: 'scheduled', notes: '' };
+      await loadMedicationLogs();
+      showToast('Jadwal / catatan pemberian obat tersimpan');
+    } catch (e) {
+      console.error('Gagal simpan MAR:', e);
+      showToast('Gagal menyimpan MAR: ' + e.message, 'error');
+    } finally {
+      saving = false;
+    }
+  }
+
+  async function updateMedicationStatus(id, nextStatus) {
+    try {
+      const patch = {
+        status: nextStatus,
+        given_at: nextStatus === 'given' ? new Date().toISOString() : null,
+        given_by: profile?.profilePersisted ? profile.id : null
+      };
+      const { error } = await supabase
+        .from('inpatient_medication_logs')
+        .update(patch)
+        .eq('id', id);
+      if (error) throw error;
+      await loadMedicationLogs();
+      showToast(`Status obat diperbarui ke ${MAR_STATUS_META[nextStatus]?.label || nextStatus}`);
+    } catch (e) {
+      console.error('Gagal update status MAR:', e);
+      showToast('Gagal memperbarui status obat', 'error');
     }
   }
 
@@ -340,7 +448,7 @@
       return;
     }
 
-    await Promise.all([loadVitals(), loadCarePlans(), loadPenunjang()]);
+    await Promise.all([loadVitals(), loadCarePlans(), loadMedicationLogs(), loadPenunjang(), loadConsents()]);
     loading = false;
   });
 </script>
@@ -411,7 +519,32 @@
             </div>
           </div>
         </div>
-        <div class="flex items-center gap-2">
+        <div class="flex items-center gap-2 flex-wrap">
+          <button
+            type="button"
+            class="btn-secondary btn-sm bg-sky-50 text-sky-800 border-sky-200 hover:bg-sky-100 flex items-center gap-1.5"
+            onclick={() => (showMedicalLetterModal = true)}
+          >
+            <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M19.5 14.25v-2.625a3.375 3.375 0 0 0-3.375-3.375h-1.5A1.125 1.125 0 0 1 13.5 7.125v-1.5a3.375 3.375 0 0 0-3.375-3.375H8.25m0 12.75h7.5m-7.5 3H12M10.5 2.25H5.625c-.621 0-1.125.504-1.125 1.125v17.25c0 .621.504 1.125 1.125 1.125h12.75c.621 0 1.125-.504 1.125-1.125V11.25a9 9 0 0 0-9-9Z" />
+            </svg>
+            Buat Surat / Rujukan
+          </button>
+          <button
+            type="button"
+            class="btn-secondary btn-sm bg-amber-50 text-amber-800 border-amber-200 hover:bg-amber-100 flex items-center gap-1.5"
+            onclick={() => (showConsentModal = true)}
+          >
+            <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M9 12.75 11.25 15 15 9.75m-3-7.036A11.959 11.959 0 0 1 3.598 6 11.99 11.99 0 0 0 3 9.749c0 5.592 3.824 10.29 9 11.623 5.176-1.332 9-6.03 9-11.622 0-1.31-.21-2.571-.598-3.751h-.152c-3.196 0-6.1-1.248-8.25-3.285Z" />
+            </svg>
+            Informed Consent
+            {#if consents.length > 0}
+              <span class="px-1.5 py-0.5 text-[11px] font-semibold rounded-full bg-amber-200 text-amber-900">
+                {consents.length}
+              </span>
+            {/if}
+          </button>
           {#if isActive}
             <span class="badge badge-success">
               <span class="w-2 h-2 bg-emerald-500 rounded-full animate-pulse mr-1.5 inline-block"></span>
@@ -465,6 +598,18 @@
           </div>
         {/if}
       </div>
+
+      {#if consents.length > 0}
+        <div class="mt-3 pt-3 border-t border-gray-100 flex flex-wrap items-center gap-2 text-xs">
+          <span class="font-medium text-gray-500">Persetujuan Tercatat ({consents.length}):</span>
+          {#each consents as c}
+            <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full font-medium {c.consent_type === 'informed_refuse' ? 'bg-red-50 text-red-700 border border-red-200' : c.consent_type === 'general' ? 'bg-blue-50 text-blue-700 border border-blue-200' : 'bg-emerald-50 text-emerald-700 border border-emerald-200'}">
+              {c.consent_type === 'general' ? 'General Consent' : c.consent_type === 'informed_refuse' ? `Tolak: ${c.procedure_name || 'Tindakan'}` : `Setuju: ${c.procedure_name || 'Tindakan'}`}
+              <span class="text-[10px] opacity-75">({c.signer_name})</span>
+            </span>
+          {/each}
+        </div>
+      {/if}
     </div>
 
     <!-- Tabs -->
@@ -717,6 +862,161 @@
             </div>
           </div>
 
+        <!-- TAB: MAR (PEMBERIAN OBAT) -->
+        {:else if activeTab === 'mar'}
+          <div class="space-y-6">
+            {#if isActive}
+              <div class="bg-gray-50 rounded-xl p-4 border border-gray-200 space-y-3">
+                <h3 class="text-sm font-semibold text-gray-800">Catat / Jadwalkan Pemberian Obat (MAR)</h3>
+                <div class="grid grid-cols-1 md:grid-cols-3 gap-3">
+                  <div>
+                    <label class="block text-xs font-medium text-gray-600 mb-1" for="mar-drug">Nama Obat *</label>
+                    <input
+                      id="mar-drug"
+                      type="text"
+                      bind:value={marForm.drug_name}
+                      placeholder="Contoh: Paracetamol 500mg"
+                      class="input-field text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label class="block text-xs font-medium text-gray-600 mb-1" for="mar-dosage">Dosis</label>
+                    <input
+                      id="mar-dosage"
+                      type="text"
+                      bind:value={marForm.dosage}
+                      placeholder="Contoh: 1 tablet / 500 mg"
+                      class="input-field text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label class="block text-xs font-medium text-gray-600 mb-1" for="mar-route">Rute</label>
+                    <input
+                      id="mar-route"
+                      type="text"
+                      bind:value={marForm.route}
+                      placeholder="Oral / IV / IM / Topikal"
+                      class="input-field text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label class="block text-xs font-medium text-gray-600 mb-1" for="mar-shift">Shift</label>
+                    <select id="mar-shift" bind:value={marForm.shift} class="input-field text-sm">
+                      {#each MAR_SHIFTS as s}
+                        <option value={s}>{s}</option>
+                      {/each}
+                    </select>
+                  </div>
+                  <div>
+                    <label class="block text-xs font-medium text-gray-600 mb-1" for="mar-status">Status</label>
+                    <select id="mar-status" bind:value={marForm.status} class="input-field text-sm">
+                      <option value="scheduled">Terjadwal</option>
+                      <option value="given">Diberikan</option>
+                      <option value="held">Ditunda</option>
+                      <option value="refused">Ditolak</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label class="block text-xs font-medium text-gray-600 mb-1" for="mar-notes">Catatan</label>
+                    <input
+                      id="mar-notes"
+                      type="text"
+                      bind:value={marForm.notes}
+                      placeholder="Opsional (mis. sesudah makan)"
+                      class="input-field text-sm"
+                    />
+                  </div>
+                </div>
+                <div class="flex justify-end">
+                  <button
+                    type="button"
+                    disabled={saving}
+                    onclick={addMedicationLog}
+                    class="btn-primary btn-sm"
+                  >
+                    {saving ? 'Menyimpan...' : 'Simpan Catatan MAR'}
+                  </button>
+                </div>
+              </div>
+            {/if}
+
+            <div>
+              <h3 class="text-sm font-semibold text-gray-800 mb-3">Riwayat Pemberian Obat ({medicationLogs.length})</h3>
+              {#if medicationLogs.length === 0}
+                <p class="text-sm text-gray-500 text-center py-8 border border-dashed border-gray-200 rounded-xl">
+                  Belum ada catatan pemberian obat (MAR) untuk admisi ini.
+                </p>
+              {:else}
+                <div class="overflow-x-auto border border-gray-200 rounded-xl">
+                  <table class="min-w-full divide-y divide-gray-200 text-sm">
+                    <thead class="bg-gray-50 text-xs uppercase text-gray-500">
+                      <tr>
+                        <th class="px-4 py-2.5 text-left">Obat &amp; Dosis</th>
+                        <th class="px-4 py-2.5 text-left">Rute</th>
+                        <th class="px-4 py-2.5 text-left">Shift</th>
+                        <th class="px-4 py-2.5 text-left">Status</th>
+                        <th class="px-4 py-2.5 text-left">Waktu Diberikan</th>
+                        {#if isActive}
+                          <th class="px-4 py-2.5 text-right">Aksi Cepat</th>
+                        {/if}
+                      </tr>
+                    </thead>
+                    <tbody class="divide-y divide-gray-100 bg-white">
+                      {#each medicationLogs as log}
+                        {@const meta = MAR_STATUS_META[log.status] || MAR_STATUS_META.scheduled}
+                        <tr>
+                          <td class="px-4 py-3">
+                            <div class="font-semibold text-gray-900">{log.drug_name}</div>
+                            {#if log.dosage || log.notes}
+                              <div class="text-xs text-gray-500">
+                                {log.dosage || ''}{log.dosage && log.notes ? ' • ' : ''}{log.notes || ''}
+                              </div>
+                            {/if}
+                          </td>
+                          <td class="px-4 py-3 text-gray-600">{log.route || '-'}</td>
+                          <td class="px-4 py-3 font-medium text-gray-700">{log.shift}</td>
+                          <td class="px-4 py-3">
+                            <span class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium border {meta.cls}">
+                              {meta.label}
+                            </span>
+                          </td>
+                          <td class="px-4 py-3 text-xs text-gray-500">
+                            {log.given_at ? formatDateTime(log.given_at) : '-'}
+                          </td>
+                          {#if isActive}
+                            <td class="px-4 py-3 text-right whitespace-nowrap space-x-1">
+                              <button
+                                type="button"
+                                onclick={() => updateMedicationStatus(log.id, 'given')}
+                                class="px-2 py-1 text-xs rounded border border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100"
+                              >
+                                Berikan
+                              </button>
+                              <button
+                                type="button"
+                                onclick={() => updateMedicationStatus(log.id, 'held')}
+                                class="px-2 py-1 text-xs rounded border border-amber-200 bg-amber-50 text-amber-800 hover:bg-amber-100"
+                              >
+                                Tunda
+                              </button>
+                              <button
+                                type="button"
+                                onclick={() => updateMedicationStatus(log.id, 'refused')}
+                                class="px-2 py-1 text-xs rounded border border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100"
+                              >
+                                Tolak
+                              </button>
+                            </td>
+                          {/if}
+                        </tr>
+                      {/each}
+                    </tbody>
+                  </table>
+                </div>
+              {/if}
+            </div>
+          </div>
+
         <!-- TAB: HASIL LAB & RADIOLOGI -->
         {:else if activeTab === 'penunjang'}
           <div class="space-y-4">
@@ -806,3 +1106,28 @@
     </div>
   </div>
 {/if}
+
+<ConsentModal
+  open={showConsentModal}
+  mode="informed"
+  {patient}
+  visitId={visit?.visit_id || null}
+  puskesmasId={admission?.puskesmas_id || visit?.puskesmas_id || profile?.puskesmas_id || null}
+  onSaved={(record) => {
+    consents = [record, ...consents];
+    showToast('Informed consent tersimpan');
+  }}
+  onClose={() => (showConsentModal = false)}
+/>
+
+<MedicalLetterModal
+  open={showMedicalLetterModal}
+  {patient}
+  visitId={visit?.visit_id || null}
+  {admissionId}
+  puskesmasId={admission?.puskesmas_id || visit?.puskesmas_id || profile?.puskesmas_id || null}
+  onSaved={(record) => {
+    showToast(`Surat ${record.letter_number} berhasil dibuat`);
+  }}
+  onClose={() => (showMedicalLetterModal = false)}
+/>

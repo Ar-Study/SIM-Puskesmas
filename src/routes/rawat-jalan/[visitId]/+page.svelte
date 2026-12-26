@@ -9,6 +9,9 @@
   import { IGD_TRIAGE_LEVELS } from '$lib/utils/constants';
   import { fetchVisitInvoice, upsertVisitInvoice } from '$lib/utils/billing';
   import QueueBadge from '$lib/components/QueueBadge.svelte';
+  import ConsentModal from '$lib/components/ConsentModal.svelte';
+  import MedicalLetterModal from '$lib/components/MedicalLetterModal.svelte';
+  import OdontogramChart from '$lib/components/OdontogramChart.svelte';
 
   let visitId = $derived(page.params.visitId);
 
@@ -85,9 +88,14 @@
   let billQuantity = $state(1);
   let invoice = $state(null);
   let admission = $state(null);
+  let consents = $state([]);
+  let showConsentModal = $state(false);
+  let showMedicalLetterModal = $state(false);
   let copiedId = $state(false);
   let isLockedByInpatient = $derived(Boolean(admission) || visit?.status_keluar === '1');
   let isIgd = $derived(isIgdVisit(visit));
+  let isDentalClinic = $derived((clinic?.name || '').toLowerCase().includes('gigi'));
+  let showOdontogram = $state(false);
 
   function guardInpatientLock() {
     if (isLockedByInpatient) {
@@ -414,11 +422,25 @@
       loadPrescriptions(),
       loadTreatmentBills(),
       loadInvoice(),
-      loadAdmission()
+      loadAdmission(),
+      loadConsents()
     ]);
 
     loading = false;
   });
+
+  async function loadConsents() {
+    try {
+      const { data } = await supabase
+        .from('patient_consents')
+        .select('*')
+        .eq('visit_id', visitId)
+        .order('signed_at', { ascending: false });
+      consents = data || [];
+    } catch (e) {
+      console.error('Gagal memuat persetujuan pasien:', e);
+    }
+  }
 
   // === ASESMEN ===
   async function saveAssessment() {
@@ -1080,6 +1102,31 @@
           </div>
         </div>
         <div class="flex items-center gap-2 flex-wrap">
+          <button
+            type="button"
+            class="btn-secondary btn-sm bg-sky-50 text-sky-800 border-sky-200 hover:bg-sky-100 flex items-center gap-1.5"
+            onclick={() => (showMedicalLetterModal = true)}
+          >
+            <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M19.5 14.25v-2.625a3.375 3.375 0 0 0-3.375-3.375h-1.5A1.125 1.125 0 0 1 13.5 7.125v-1.5a3.375 3.375 0 0 0-3.375-3.375H8.25m0 12.75h7.5m-7.5 3H12M10.5 2.25H5.625c-.621 0-1.125.504-1.125 1.125v17.25c0 .621.504 1.125 1.125 1.125h12.75c.621 0 1.125-.504 1.125-1.125V11.25a9 9 0 0 0-9-9Z" />
+            </svg>
+            Buat Surat / Rujukan
+          </button>
+          <button
+            type="button"
+            class="btn-secondary btn-sm bg-amber-50 text-amber-800 border-amber-200 hover:bg-amber-100 flex items-center gap-1.5"
+            onclick={() => (showConsentModal = true)}
+          >
+            <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M9 12.75 11.25 15 15 9.75m-3-7.036A11.959 11.959 0 0 1 3.598 6 11.99 11.99 0 0 0 3 9.749c0 5.592 3.824 10.29 9 11.623 5.176-1.332 9-6.03 9-11.622 0-1.31-.21-2.571-.598-3.751h-.152c-3.196 0-6.1-1.248-8.25-3.285Z" />
+            </svg>
+            Informed Consent
+            {#if consents.length > 0}
+              <span class="px-1.5 py-0.5 text-[11px] font-semibold rounded-full bg-amber-200 text-amber-900">
+                {consents.length}
+              </span>
+            {/if}
+          </button>
           {#if admission && admission.status === 'admitted'}
             <a
               href={appPath(`/rawat-inap/${admission.admission_id}`)}
@@ -1150,6 +1197,18 @@
           </button>
         </div>
       </div>
+
+      {#if consents.length > 0}
+        <div class="mt-3 pt-3 border-t border-gray-100 flex flex-wrap items-center gap-2 text-xs">
+          <span class="font-medium text-gray-500">Persetujuan Tercatat ({consents.length}):</span>
+          {#each consents as c}
+            <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full font-medium {c.consent_type === 'informed_refuse' ? 'bg-red-50 text-red-700 border border-red-200' : c.consent_type === 'general' ? 'bg-blue-50 text-blue-700 border border-blue-200' : 'bg-emerald-50 text-emerald-700 border border-emerald-200'}">
+              {c.consent_type === 'general' ? 'General Consent' : c.consent_type === 'informed_refuse' ? `Tolak: ${c.procedure_name || 'Tindakan'}` : `Setuju: ${c.procedure_name || 'Tindakan'}`}
+              <span class="text-[10px] opacity-75">({c.signer_name})</span>
+            </span>
+          {/each}
+        </div>
+      {/if}
     </div>
 
     {#if isLockedByInpatient}
@@ -1209,6 +1268,32 @@
             </button>
           {/each}
         </div>
+      </div>
+    {/if}
+
+    <!-- Odontogram Poli Gigi (otomatis tampil di Poli Gigi, atau dapat dibuka manual) -->
+    {#if patient?.patient_id}
+      <div class="space-y-2">
+        {#if !isDentalClinic}
+          <div class="flex justify-end">
+            <button
+              type="button"
+              onclick={() => { showOdontogram = !showOdontogram; }}
+              class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium border border-teal-200 bg-teal-50 text-teal-700 hover:bg-teal-100 transition-colors"
+            >
+              {showOdontogram ? 'Sembunyikan Odontogram' : 'Buka Odontogram Gigi'}
+            </button>
+          </div>
+        {/if}
+        {#if isDentalClinic || showOdontogram}
+          <OdontogramChart
+            patientId={patient.patient_id}
+            {visitId}
+            {profile}
+            readOnly={isLockedByInpatient}
+            onSaved={(code) => showToast(`Kondisi gigi #${code} tersimpan`)}
+          />
+        {/if}
       </div>
     {/if}
 
@@ -2078,3 +2163,28 @@
     </div>
   </div>
 {/if}
+
+<ConsentModal
+  open={showConsentModal}
+  mode="informed"
+  {patient}
+  {visitId}
+  puskesmasId={visit?.puskesmas_id || profile?.puskesmas_id || null}
+  onSaved={(record) => {
+    consents = [record, ...consents];
+    showToast('Informed consent tersimpan');
+  }}
+  onClose={() => (showConsentModal = false)}
+/>
+
+<MedicalLetterModal
+  open={showMedicalLetterModal}
+  {patient}
+  {visitId}
+  puskesmasId={visit?.puskesmas_id || profile?.puskesmas_id || null}
+  defaultDiagnosis={patientDiagnoses[0]?.diagnosis_detail?.name || ''}
+  onSaved={(record) => {
+    showToast(`Surat ${record.letter_number} berhasil dibuat`);
+  }}
+  onClose={() => (showMedicalLetterModal = false)}
+/>

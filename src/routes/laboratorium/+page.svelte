@@ -1,5 +1,6 @@
 <script>
   import { supabase } from '$lib/supabase';
+  import { logAudit } from '$lib/auth';
   import { formatDate } from '$lib/utils/helpers';
   import QueueBadge from '$lib/components/QueueBadge.svelte';
 
@@ -185,6 +186,19 @@
         .update({ status: 'completed', completed_at: new Date().toISOString() })
         .eq('id', selectedOrder.id);
       if (orderErr) throw orderErr;
+
+      await logAudit(
+        'UPDATE',
+        'lab_orders',
+        String(selectedOrder.id),
+        { status: selectedOrder.status },
+        {
+          status: 'completed',
+          visit_id: selectedOrder.visit_id || selectedOrder.patient_visitations?.visit_id || null,
+          test_name: selectedOrder.test_name,
+          results_count: Object.values(analysisResults).filter((v) => v.result && String(v.result).trim()).length
+        }
+      );
 
       selectedOrder = null;
       await loadOrders();

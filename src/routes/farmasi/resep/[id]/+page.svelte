@@ -3,7 +3,9 @@
   import { goto } from '$app/navigation';
   import { base } from '$app/paths';
   import { supabase } from '$lib/supabase';
+  import { logAudit } from '$lib/auth';
   import { formatDate, formatCurrency } from '$lib/utils/helpers';
+  import { printDrugLabels } from '$lib/utils/drugLabelPrint';
   import QueueBadge from '$lib/components/QueueBadge.svelte';
 
   const prescriptionId = $derived(page.params.id);
@@ -11,6 +13,46 @@
   let prescription = $state(null);
   let loading = $state(true);
   let dispensing = $state(false);
+
+  const PIO_ITEMS = [
+    { key: 'tepat_pasien', label: 'Tepat Pasien' },
+    { key: 'tepat_obat', label: 'Tepat Obat' },
+    { key: 'tepat_dosis', label: 'Tepat Dosis' },
+    { key: 'tepat_cara', label: 'Tepat Cara Pemberian' },
+    { key: 'tepat_waktu', label: 'Tepat Waktu' },
+    { key: 'pio_diberikan', label: 'Edukasi / PIO Diberikan' }
+  ];
+
+  let pioChecklist = $state({
+    tepat_pasien: false,
+    tepat_obat: false,
+    tepat_dosis: false,
+    tepat_cara: false,
+    tepat_waktu: false,
+    pio_diberikan: false
+  });
+
+  let pioCompletedCount = $derived(
+    PIO_ITEMS.filter((item) => pioChecklist[item.key]).length
+  );
+
+  function checkAllPio() {
+    pioChecklist = {
+      tepat_pasien: true,
+      tepat_obat: true,
+      tepat_dosis: true,
+      tepat_cara: true,
+      tepat_waktu: true,
+      pio_diberikan: true
+    };
+  }
+
+  function handlePrintLabels() {
+    if (!prescription) return;
+    printDrugLabels(prescription, prescription.prescription_items || [], {
+      name: 'UPTD Puskesmas SMARTHEALTH'
+    });
+  }
 
   function appPath(path) {
     return `${base}${path}`;
@@ -102,6 +144,19 @@
         dispensed_at: new Date().toISOString()
       }).eq('id', prescription.id);
 
+      await logAudit(
+        'DISPENSE',
+        'prescriptions',
+        String(prescription.id),
+        { status: prescription.status },
+        {
+          status: 'dispensed',
+          visit_id: prescription.visit_id || prescription.patient_visitations?.visit_id || null,
+          item_count: prescription.prescription_items?.length || 0,
+          total_price: totalPrice
+        }
+      );
+
       alert('Berhasil didispensasi!');
       await loadPrescription();
     } catch (e) {
@@ -142,18 +197,23 @@
         <h1 class="text-2xl font-bold text-gray-900">Detail Resep</h1>
         <p class="text-sm text-gray-500 mt-1">Informasi resep obat pasien</p>
       </div>
-      {#if prescription.status === 'pending'}
-        <button onclick={dispenseAll} disabled={dispensing} class="btn-success">
-          {#if dispensing}
-            <span class="flex items-center gap-2">
-              <div class="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin"></div>
-              Memproses...
-            </span>
-          {:else}
-            Dispensasi Semua
-          {/if}
+      <div class="flex flex-wrap items-center gap-2">
+        <button type="button" onclick={handlePrintLabels} class="btn-secondary">
+          Cetak Etiket Obat
         </button>
-      {/if}
+        {#if prescription.status === 'pending'}
+          <button onclick={dispenseAll} disabled={dispensing} class="btn-success">
+            {#if dispensing}
+              <span class="flex items-center gap-2">
+                <div class="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin"></div>
+                Memproses...
+              </span>
+            {:else}
+              Dispensasi Semua
+            {/if}
+          </button>
+        {/if}
+      </div>
     </div>
 
     <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
@@ -221,6 +281,35 @@
             <span class="text-sm font-medium">{prescription.patient_visitations?.clinics?.name || '-'}</span>
           </div>
         </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="flex flex-wrap items-center justify-between gap-2 mb-4">
+        <div>
+          <h3 class="text-lg font-semibold text-gray-900">PIO &amp; Telaah Resep</h3>
+          <p class="text-xs text-gray-500">Verifikasi 5 Tepat &amp; Pelayanan Informasi Obat sebelum/saat penyerahan</p>
+        </div>
+        <div class="flex items-center gap-3">
+          <span class="badge {pioCompletedCount === PIO_ITEMS.length ? 'badge-success' : 'badge-warning'}">
+            {pioCompletedCount} / {PIO_ITEMS.length} Terverifikasi
+          </span>
+          <button type="button" onclick={checkAllPio} class="text-xs font-semibold text-emerald-600 hover:text-emerald-700">
+            Centang Semua
+          </button>
+        </div>
+      </div>
+      <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+        {#each PIO_ITEMS as item}
+          <label class="flex items-center gap-2.5 p-3 rounded-xl border border-gray-200 hover:bg-gray-50 cursor-pointer">
+            <input
+              type="checkbox"
+              bind:checked={pioChecklist[item.key]}
+              class="w-4 h-4 rounded border-gray-300 text-emerald-600 focus:ring-emerald-500"
+            />
+            <span class="text-sm font-medium text-gray-800">{item.label}</span>
+          </label>
+        {/each}
       </div>
     </div>
 

@@ -1,7 +1,7 @@
 <script>
   import { onMount } from 'svelte';
   import { supabase } from '$lib/supabase';
-  import { getCurrentUser } from '$lib/auth';
+  import { getCurrentUser, logAudit } from '$lib/auth';
   import { formatDateTime, formatCurrency } from '$lib/utils/helpers';
   import QueueBadge from '$lib/components/QueueBadge.svelte';
 
@@ -145,6 +145,24 @@
         })
         .eq('id', selectedOrder.id);
       if (error) throw error;
+
+      await logAudit(
+        'UPDATE',
+        'radiology_orders',
+        String(selectedOrder.id),
+        {
+          status: selectedOrder.status,
+          findings: selectedOrder.findings || null,
+          impression: selectedOrder.impression || null
+        },
+        {
+          status: 'completed',
+          visit_id: selectedOrder.visit_id || null,
+          test_name: selectedOrder.test_name,
+          findings: findingsForm.findings.trim() || null,
+          impression: findingsForm.impression.trim() || null
+        }
+      );
 
       selectedOrder = null;
       await loadData(filterDate);

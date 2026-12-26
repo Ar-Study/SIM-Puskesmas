@@ -4,6 +4,9 @@
   import { supabase } from '$lib/supabase';
   import { getCurrentUser } from '$lib/auth';
   import { formatDate, formatDateTime, formatCurrency } from '$lib/utils/helpers';
+  import { LB1_AGE_GROUPS, aggregateLB1, aggregateLB4, buildLB1Csv, buildLB4Csv } from '$lib/utils/sp3Reports';
+  import jsPDF from 'jspdf';
+  import autoTable from 'jspdf-autotable';
   import QueueBadge from '$lib/components/QueueBadge.svelte';
 
   const today = new Date().toISOString().split('T')[0];
@@ -22,6 +25,8 @@
   let prescriptionsCount = $state({ total: 0, dispensed: 0, pending: 0 });
   let treatmentSummary = $state([]);
   let invoicesData = $state([]);
+  let lb1Rows = $state([]);
+  let lb4Summary = $state(aggregateLB4([], [], [], []));
 
   let chartCanvas = $state(null);
   let chartInstance = null;
@@ -30,7 +35,9 @@
     { id: 'kunjungan', label: 'Kunjungan' },
     { id: 'penyakit', label: '10 Besar Penyakit' },
     { id: 'farmasi', label: 'Farmasi / Obat' },
-    { id: 'pendapatan', label: 'Tindakan & Pendapatan' }
+    { id: 'pendapatan', label: 'Tindakan & Pendapatan' },
+    { id: 'lb1', label: 'LB1 (Kesakitan)' },
+    { id: 'lb4', label: 'LB4 (Kegiatan Puskesmas)' }
   ];
 
   const kpi = $derived.by(() => {
@@ -71,7 +78,11 @@
         diagRes,
         rxRes,
         billsRes,
-        invoicesRes
+        invoicesRes,
+        labRes,
+        radRes,
+        admRes,
+        referralRes
       ] = await Promise.all([
         supabase
           .from('patient_visitations')
@@ -101,7 +112,10 @@
           .select(`
             id,
             diagnoses(code, name, category),
-            patient_visitations!inner(visit_date)
+            patient_visitations!inner(
+              visit_date,
+              patients(date_of_birth, gender)
+            )
           `)
           .gte('patient_visitations.visit_date', startIso)
           .lte('patient_visitations.visit_date', endIso),
@@ -157,11 +171,49 @@
           `)
           .gte('patient_visitations.visit_date', startIso)
           .lte('patient_visitations.visit_date', endIso)
-          .order('created_at', { ascending: false })
+          .order('created_at', { ascending: false }),
+
+        supabase
+          .from('lab_orders')
+          .select('id, order_date, status')
+          .gte('order_date', startIso)
+          .lte('order_date', endIso)
+          .neq('status', 'cancelled'),
+
+        supabase
+          .from('radiology_orders')
+          .select('id, order_date, status')
+          .gte('order_date', startIso)
+          .lte('order_date', endIso)
+          .neq('status', 'cancelled'),
+
+        supabase
+          .from('inpatient_admissions')
+          .select('admission_id, admission_date, discharge_condition')
+          .gte('admission_date', startIso)
+          .lte('admission_date', endIso),
+
+        Promise.resolve(
+          supabase
+            .from('medical_letters')
+            .select('id, letter_type, issued_at')
+            .eq('letter_type', 'rujukan')
+            .gte('issued_at', startIso)
+            .lte('issued_at', endIso)
+        ).catch(() => ({ data: [] }))
       ]);
 
       visitsData = visitsRes.data || [];
       newPatientsCount = patientsRes.count || 0;
+
+      lb1Rows = aggregateLB1(diagRes.data || []);
+      lb4Summary = aggregateLB4(
+        visitsData,
+        labRes.data || [],
+        radRes.data || [],
+        admRes.data || [],
+        referralRes?.data || []
+      );
 
       // Aggregate Top 10 Diagnoses
       const diagMap = new Map();
@@ -350,6 +402,30 @@
   });
 
   function exportExcelCsv() {
+    if (activeTab === 'lb1') {
+      const csvContent = '\uFEFF' + buildLB1Csv(lb1Rows);
+      const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `laporan_sp3_lb1_${startDate}_${endDate}.csv`;
+      link.click();
+      URL.revokeObjectURL(url);
+      return;
+    }
+
+    if (activeTab === 'lb4') {
+      const csvContent = '\uFEFF' + buildLB4Csv(lb4Summary);
+      const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `laporan_sp3_lb4_${startDate}_${endDate}.csv`;
+      link.click();
+      URL.revokeObjectURL(url);
+      return;
+    }
+
     let headers = [];
     let rows = [];
 
@@ -413,6 +489,56 @@
     link.download = `laporan_${activeTab}_${startDate}_${endDate}.csv`;
     link.click();
     URL.revokeObjectURL(url);
+  }
+
+  function exportSp3Pdf(type) {
+    const facilityName = puskesmasInfo.name || 'UPTD Puskesmas';
+    const periodLabel = `Periode: ${formatDate(startDate)} s/d ${formatDate(endDate)}`;
+
+    if (type === 'lb1') {
+      const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
+      doc.setFontSize(13);
+      doc.text(`LAPORAN BULANAN DATA KESAKITAN (SP3 - LB1)`, 14, 14);
+      doc.setFontSize(9);
+      doc.text(`${facilityName} | ${periodLabel}`, 14, 20);
+
+      autoTable(doc, {
+        startY: 25,
+        head: [['ICD-10', 'Nama Penyakit', ...LB1_AGE_GROUPS, 'L', 'P', 'Baru', 'Lama', 'Total']],
+        body: lb1Rows.map((r) => [
+          r.code,
+          r.name,
+          ...LB1_AGE_GROUPS.map((grp) => r.ageGroups?.[grp] ?? 0),
+          r.L,
+          r.P,
+          r.baru,
+          r.lama,
+          r.total
+        ]),
+        styles: { fontSize: 6.5, cellPadding: 1.5 },
+        headStyles: { fillColor: [5, 150, 105] }
+      });
+
+      doc.save(`SP3_LB1_Kesakitan_${startDate}_${endDate}.pdf`);
+      return;
+    }
+
+    const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+    doc.setFontSize(13);
+    doc.text(`LAPORAN BULANAN KEGIATAN PUSKESMAS (SP3 - LB4)`, 14, 16);
+    doc.setFontSize(9);
+    doc.text(`${facilityName} | ${periodLabel}`, 14, 22);
+
+    autoTable(doc, {
+      startY: 28,
+      head: [['Kategori', 'Kegiatan Puskesmas', 'Jumlah']],
+      body: (lb4Summary.items || []).map((item) => [item.kategori, item.kegiatan, item.jumlah]),
+      styles: { fontSize: 9, cellPadding: 3 },
+      headStyles: { fillColor: [5, 150, 105] },
+      columnStyles: { 2: { halign: 'right' } }
+    });
+
+    doc.save(`SP3_LB4_Kegiatan_Puskesmas_${startDate}_${endDate}.pdf`);
   }
 
   onMount(async () => {
@@ -552,22 +678,24 @@
         </div>
       {:else}
         <!-- Chart Section -->
-        <div class="border border-gray-100 rounded-xl p-4 bg-gray-50/60 print:break-inside-avoid">
-          <h3 class="text-sm font-semibold text-gray-800 mb-3">
-            {#if activeTab === 'kunjungan'}
-              Tren Kunjungan Harian
-            {:else if activeTab === 'penyakit'}
-              Grafik 10 Besar Penyakit
-            {:else if activeTab === 'farmasi'}
-              Grafik 10 Besar Obat Keluar
-            {:else}
-              Grafik Nominal Tindakan per Kategori
-            {/if}
-          </h3>
-          <div class="h-64">
-            <canvas bind:this={chartCanvas}></canvas>
+        {#if activeTab !== 'lb1' && activeTab !== 'lb4'}
+          <div class="border border-gray-100 rounded-xl p-4 bg-gray-50/60 print:break-inside-avoid">
+            <h3 class="text-sm font-semibold text-gray-800 mb-3">
+              {#if activeTab === 'kunjungan'}
+                Tren Kunjungan Harian
+              {:else if activeTab === 'penyakit'}
+                Grafik 10 Besar Penyakit
+              {:else if activeTab === 'farmasi'}
+                Grafik 10 Besar Obat Keluar
+              {:else}
+                Grafik Nominal Tindakan per Kategori
+              {/if}
+            </h3>
+            <div class="h-64">
+              <canvas bind:this={chartCanvas}></canvas>
+            </div>
           </div>
-        </div>
+        {/if}
 
         <!-- Detailed Table per Tab -->
         {#if activeTab === 'kunjungan'}
@@ -736,6 +864,104 @@
                   </tbody>
                 </table>
               </div>
+            </div>
+          </div>
+        {:else if activeTab === 'lb1'}
+          <div class="space-y-4">
+            <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 print:hidden">
+              <div>
+                <h3 class="text-sm font-semibold text-gray-900">Laporan Bulanan Data Kesakitan (SP3 - LB1)</h3>
+                <p class="text-xs text-gray-500">Rekapitulasi diagnosis ICD-10 berdasarkan 12 kelompok umur Kemenkes, jenis kelamin, dan jenis kasus</p>
+              </div>
+              <div class="flex items-center gap-2">
+                <button type="button" class="btn-secondary btn-sm" onclick={exportExcelCsv}>
+                  Ekspor CSV
+                </button>
+                <button type="button" class="btn-primary btn-sm" onclick={() => exportSp3Pdf('lb1')}>
+                  Cetak PDF
+                </button>
+              </div>
+            </div>
+
+            <div class="overflow-x-auto">
+              <table class="w-full text-xs">
+                <thead>
+                  <tr>
+                    <th class="table-header px-2.5 py-2.5 text-left">ICD-10</th>
+                    <th class="table-header px-2.5 py-2.5 text-left min-w-[180px]">Nama Penyakit</th>
+                    {#each LB1_AGE_GROUPS as grp}
+                      <th class="table-header px-2 py-2.5 text-right whitespace-nowrap">{grp}</th>
+                    {/each}
+                    <th class="table-header px-2 py-2.5 text-right">L</th>
+                    <th class="table-header px-2 py-2.5 text-right">P</th>
+                    <th class="table-header px-2 py-2.5 text-right">Baru</th>
+                    <th class="table-header px-2 py-2.5 text-right">Lama</th>
+                    <th class="table-header px-2.5 py-2.5 text-right">Total</th>
+                  </tr>
+                </thead>
+                <tbody class="divide-y divide-gray-100">
+                  {#each lb1Rows as row}
+                    <tr class="hover:bg-gray-50">
+                      <td class="table-cell px-2.5 py-2 font-mono font-semibold text-emerald-700">{row.code}</td>
+                      <td class="table-cell px-2.5 py-2 font-medium text-gray-900">{row.name}</td>
+                      {#each LB1_AGE_GROUPS as grp}
+                        <td class="table-cell px-2 py-2 text-right text-gray-600">{row.ageGroups[grp] || 0}</td>
+                      {/each}
+                      <td class="table-cell px-2 py-2 text-right">{row.L}</td>
+                      <td class="table-cell px-2 py-2 text-right">{row.P}</td>
+                      <td class="table-cell px-2 py-2 text-right">{row.baru}</td>
+                      <td class="table-cell px-2 py-2 text-right">{row.lama}</td>
+                      <td class="table-cell px-2.5 py-2 text-right font-bold text-gray-900">{row.total}</td>
+                    </tr>
+                  {:else}
+                    <tr>
+                      <td colspan="19" class="text-center py-8 text-gray-400">Belum ada data kesakitan (LB1) pada periode ini</td>
+                    </tr>
+                  {/each}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        {:else if activeTab === 'lb4'}
+          <div class="space-y-4">
+            <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 print:hidden">
+              <div>
+                <h3 class="text-sm font-semibold text-gray-900">Laporan Bulanan Kegiatan Puskesmas (SP3 - LB4)</h3>
+                <p class="text-xs text-gray-500">Ringkasan kegiatan pelayanan Rawat Jalan, IGD, Rawat Inap, Laboratorium, Radiologi, dan Rujukan</p>
+              </div>
+              <div class="flex items-center gap-2">
+                <button type="button" class="btn-secondary btn-sm" onclick={exportExcelCsv}>
+                  Ekspor CSV
+                </button>
+                <button type="button" class="btn-primary btn-sm" onclick={() => exportSp3Pdf('lb4')}>
+                  Cetak PDF
+                </button>
+              </div>
+            </div>
+
+            <div class="overflow-x-auto">
+              <table class="w-full text-sm">
+                <thead>
+                  <tr>
+                    <th class="table-header px-4 py-3 text-left">Kategori</th>
+                    <th class="table-header px-4 py-3 text-left">Kegiatan Puskesmas</th>
+                    <th class="table-header px-4 py-3 text-right w-32">Jumlah</th>
+                  </tr>
+                </thead>
+                <tbody class="divide-y divide-gray-100">
+                  {#each lb4Summary.items as item}
+                    <tr class="hover:bg-gray-50">
+                      <td class="table-cell text-gray-500">{item.kategori}</td>
+                      <td class="table-cell font-medium text-gray-900">{item.kegiatan}</td>
+                      <td class="table-cell text-right font-semibold text-emerald-700">{item.jumlah}</td>
+                    </tr>
+                  {:else}
+                    <tr>
+                      <td colspan="3" class="text-center py-8 text-gray-400">Belum ada data kegiatan Puskesmas (LB4) pada periode ini</td>
+                    </tr>
+                  {/each}
+                </tbody>
+              </table>
             </div>
           </div>
         {/if}

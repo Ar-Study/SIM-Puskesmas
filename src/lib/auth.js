@@ -16,56 +16,19 @@ export async function getCurrentUser() {
     const { data: { user }, error: authError } = await supabase.auth.getUser();
     if (authError || !user) return null;
 
-    let profile = null;
-    try {
-      const { data } = await supabase
-        .from('profiles')
-        .select('*, puskesmas(*)')
-        .eq('id', user.id)
-        .single();
-      profile = data;
-    } catch (e) {
-      console.warn('Profile fetch failed (table may not exist):', e.message);
+    const { data: profile, error: profileError } = await supabase
+      .from('profiles')
+      .select('*, puskesmas(*)')
+      .eq('id', user.id)
+      .single();
+
+    if (profileError || !profile) {
+      console.warn('Profile fetch failed (fail-closed):', profileError?.message || 'Profile not found');
+      return null;
     }
 
-    if (!profile) {
-      const fallback = {
-        id: user.id,
-        full_name: user.email?.split('@')[0] || 'User',
-        email: user.email,
-        role: 'admin',
-        puskesmas_id: 'PKM-DEFAULT',
-        employee_id: null,
-        is_active: true,
-        profilePersisted: false
-      };
-
-      // Try to persist the profile in the database
-      const { data: upserted, error: upsertErr } = await supabase
-        .from('profiles')
-        .upsert({
-          id: fallback.id,
-          full_name: fallback.full_name,
-          email: fallback.email,
-          role: fallback.role,
-          puskesmas_id: fallback.puskesmas_id,
-          is_active: true
-        }, { onConflict: 'id' })
-        .select('*, puskesmas(*)')
-        .single();
-
-      if (upsertErr) {
-        console.warn('Profile upsert failed (RLS may block INSERT on profiles):', upsertErr.message);
-      } else {
-        fallback.profilePersisted = true;
-        Object.assign(fallback, upserted);
-      }
-
-      profile = fallback;
-    } else {
-      // Profile found in DB - it's persisted
-      profile.profilePersisted = true;
-    }
+    // Profile found in DB - it's persisted
+    profile.profilePersisted = true;
 
     return { ...user, profile };
   } catch (e) {
@@ -150,12 +113,12 @@ export async function seedDefaultPuskesmasTariffs(puskesmas_id) {
 }
 
 export const ROLE_ALLOWED_PATHS = {
-  super_admin: ['/', '/apm', '/registrasi', '/igd', '/rawat-jalan', '/rekam-medis', '/rawat-inap', '/laboratorium', '/radiologi', '/farmasi', '/kasir', '/laporan', '/admin'],
-  admin: ['/', '/apm', '/registrasi', '/igd', '/rawat-jalan', '/rekam-medis', '/rawat-inap', '/laboratorium', '/radiologi', '/farmasi', '/kasir', '/laporan', '/admin'],
+  super_admin: ['/', '/apm', '/registrasi', '/igd', '/rawat-jalan', '/rekam-medis', '/rawat-inap', '/laboratorium', '/radiologi', '/farmasi', '/kasir', '/ukm', '/laporan', '/admin'],
+  admin: ['/', '/apm', '/registrasi', '/igd', '/rawat-jalan', '/rekam-medis', '/rawat-inap', '/laboratorium', '/radiologi', '/farmasi', '/kasir', '/ukm', '/laporan', '/admin'],
   registrasi: ['/', '/apm', '/registrasi', '/igd', '/rawat-inap', '/rekam-medis'],
-  dokter: ['/', '/igd', '/rawat-jalan', '/rekam-medis', '/rawat-inap', '/radiologi', '/laporan'],
-  perawat: ['/', '/igd', '/rawat-jalan', '/rekam-medis', '/rawat-inap'],
-  bidan: ['/', '/igd', '/rawat-jalan', '/rekam-medis', '/rawat-inap'],
+  dokter: ['/', '/igd', '/rawat-jalan', '/rekam-medis', '/rawat-inap', '/radiologi', '/ukm', '/laporan'],
+  perawat: ['/', '/igd', '/rawat-jalan', '/rekam-medis', '/rawat-inap', '/ukm'],
+  bidan: ['/', '/igd', '/rawat-jalan', '/rekam-medis', '/rawat-inap', '/ukm'],
   apoteker: ['/', '/farmasi', '/laporan'],
   lab_teknis: ['/', '/laboratorium', '/radiologi', '/laporan'],
   radiologi: ['/', '/radiologi', '/laporan'],

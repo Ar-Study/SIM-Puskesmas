@@ -4,7 +4,7 @@
   import { goto } from '$app/navigation';
   import { base } from '$app/paths';
   import { supabase } from '$lib/supabase';
-  import { formatDate, formatDateTime, calculateAge } from '$lib/utils/helpers';
+  import { formatDate, formatDateTime, calculateAge, filterClinicalPolis } from '$lib/utils/helpers';
   import { STATUS_PEMBAYARAN, STATUS_PERIKSA, STATUS_KELUAR, VISIT_TYPES } from '$lib/utils/constants';
   import QueueBadge from '$lib/components/QueueBadge.svelte';
   import PenunjangResults from '$lib/components/PenunjangResults.svelte';
@@ -22,6 +22,75 @@
   let radiologyOrders = $state([]);
   let loading = $state(true);
   let error = $state('');
+
+  // Inline Edit Kunjungan modal state
+  let showEditModal = $state(false);
+  let clinicsList = $state([]);
+  let doctorsList = $state([]);
+  let loadingOptions = $state(false);
+  let savingEdit = $state(false);
+  let editError = $state('');
+  let editClinicId = $state('');
+  let editDoctorId = $state('');
+  let editDescription = $state('');
+
+  async function openEditModal() {
+    if (!visit) return;
+    editClinicId = visit.clinic_id || '';
+    editDoctorId = visit.doctor_id || '';
+    editDescription = visit.description || '';
+    editError = '';
+    showEditModal = true;
+
+    if (clinicsList.length === 0 || doctorsList.length === 0) {
+      loadingOptions = true;
+      try {
+        const [clinicsRes, doctorsRes] = await Promise.all([
+          supabase.from('clinics').select('clinic_id, name, kd_poli_bpjs').eq('is_active', true).order('name'),
+          supabase.from('employees').select('employee_id, full_name, specialization').eq('is_active', true).order('full_name')
+        ]);
+        if (clinicsRes.error) throw clinicsRes.error;
+        if (doctorsRes.error) throw doctorsRes.error;
+        clinicsList = filterClinicalPolis(clinicsRes.data || []);
+        doctorsList = doctorsRes.data || [];
+      } catch (e) {
+        console.error('Gagal memuat opsi edit kunjungan:', e);
+        editError = 'Gagal memuat daftar poli/dokter';
+      } finally {
+        loadingOptions = false;
+      }
+    }
+  }
+
+  async function saveVisitEdit(e) {
+    e.preventDefault();
+    if (!editClinicId) {
+      editError = 'Poli wajib dipilih';
+      return;
+    }
+    savingEdit = true;
+    editError = '';
+    try {
+      const { error: updateErr } = await supabase
+        .from('patient_visitations')
+        .update({
+          clinic_id: editClinicId,
+          doctor_id: editDoctorId || null,
+          description: editDescription.trim() || null
+        })
+        .eq('visit_id', visitId);
+
+      if (updateErr) throw updateErr;
+
+      showEditModal = false;
+      await loadVisitData();
+    } catch (err) {
+      console.error('Gagal memperbarui kunjungan:', err);
+      editError = err.message || 'Gagal menyimpan perubahan kunjungan';
+    } finally {
+      savingEdit = false;
+    }
+  }
 
   const visitId = $derived(page.params.visitId);
 
@@ -109,15 +178,17 @@
       <p class="text-sm text-gray-500 mt-1">Informasi kunjungan dan data pasien</p>
     </div>
     <div class="flex items-center gap-2">
-      <a
-        href={appPath(`/registrasi/${visitId}/edit`)}
-        class="btn-secondary flex items-center gap-2"
+      <button
+        type="button"
+        onclick={openEditModal}
+        disabled={!visit}
+        class="btn-secondary flex items-center gap-2 disabled:opacity-50"
       >
         <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
           <path stroke-linecap="round" stroke-linejoin="round" d="m16.862 4.487 1.687-1.688a1.875 1.875 0 1 1 2.652 2.652L10.582 16.07a4.5 4.5 0 0 1-1.897 1.13L6 18l.8-2.685a4.5 4.5 0 0 1 1.13-1.897l8.932-8.931Zm0 0L19.5 7.125" />
         </svg>
         Edit
-      </a>
+      </button>
       <a
         href={appPath(`/rawat-jalan/${visitId}`)}
         class="btn-primary flex items-center gap-2"
@@ -526,9 +597,10 @@
                 <p class="text-xs text-gray-500">Rawat jalan</p>
               </div>
             </a>
-            <a
-              href={appPath(`/registrasi/${visitId}/edit`)}
-              class="flex items-center gap-3 p-3 rounded-lg hover:bg-gray-100 transition-colors group"
+            <button
+              type="button"
+              onclick={openEditModal}
+              class="w-full text-left flex items-center gap-3 p-3 rounded-lg hover:bg-gray-100 transition-colors group"
             >
               <div class="w-8 h-8 bg-gray-100 rounded-lg flex items-center justify-center group-hover:bg-gray-200 transition-colors">
                 <svg class="w-4 h-4 text-gray-600" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
@@ -539,7 +611,7 @@
                 <p class="text-sm font-medium text-gray-900">Edit Kunjungan</p>
                 <p class="text-xs text-gray-500">Ubah data registrasi</p>
               </div>
-            </a>
+            </button>
             <a
               href={appPath(`/kasir/${visitId}`)}
               class="flex items-center gap-3 p-3 rounded-lg hover:bg-emerald-50 transition-colors group"
@@ -560,3 +632,94 @@
     </div>
   {/if}
 </div>
+
+{#if showEditModal}
+  <div class="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+    <div class="bg-white rounded-xl shadow-xl w-full max-w-lg overflow-hidden">
+      <div class="flex items-center justify-between px-6 py-4 border-b border-gray-200">
+        <h3 class="text-lg font-semibold text-gray-900">Edit Kunjungan</h3>
+        <button
+          type="button"
+          onclick={() => (showEditModal = false)}
+          class="p-1 rounded-lg text-gray-400 hover:text-gray-600 hover:bg-gray-100"
+          aria-label="Tutup modal"
+        >
+          <svg class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
+          </svg>
+        </button>
+      </div>
+
+      <form onsubmit={saveVisitEdit} class="p-6 space-y-4">
+        {#if editError}
+          <div class="p-3 rounded-lg bg-red-50 border border-red-200 text-sm text-red-700">
+            {editError}
+          </div>
+        {/if}
+
+        <div>
+          <label for="edit-clinic" class="label">Poli Tujuan</label>
+          <select
+            id="edit-clinic"
+            bind:value={editClinicId}
+            disabled={loadingOptions || savingEdit}
+            required
+            class="select-field"
+          >
+            <option value="">-- Pilih Poli --</option>
+            {#each clinicsList as c}
+              <option value={c.clinic_id}>{c.name}</option>
+            {/each}
+          </select>
+        </div>
+
+        <div>
+          <label for="edit-doctor" class="label">Dokter</label>
+          <select
+            id="edit-doctor"
+            bind:value={editDoctorId}
+            disabled={loadingOptions || savingEdit}
+            class="select-field"
+          >
+            <option value="">-- Pilih Dokter --</option>
+            {#each doctorsList as d}
+              <option value={d.employee_id}>
+                {d.full_name}{d.specialization ? ` (${d.specialization})` : ''}
+              </option>
+            {/each}
+          </select>
+        </div>
+
+        <div>
+          <label for="edit-description" class="label">Keterangan</label>
+          <textarea
+            id="edit-description"
+            bind:value={editDescription}
+            rows="3"
+            disabled={savingEdit}
+            placeholder="Catatan atau keluhan awal..."
+            class="input-field"
+          ></textarea>
+        </div>
+
+        <div class="flex justify-end gap-2 pt-2">
+          <button
+            type="button"
+            onclick={() => (showEditModal = false)}
+            disabled={savingEdit}
+            class="btn-secondary"
+          >
+            Batal
+          </button>
+          <button
+            type="submit"
+            disabled={savingEdit || loadingOptions}
+            class="btn-primary"
+          >
+            {savingEdit ? 'Menyimpan...' : 'Simpan Perubahan'}
+          </button>
+        </div>
+      </form>
+    </div>
+  </div>
+{/if}
